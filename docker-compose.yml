@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: glide
+      POSTGRES_USER: glide
+      POSTGRES_PASSWORD: glide
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glide -d glide"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+      DATABASE_URL: postgresql://glide:glide@postgres:5432/glide
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./storage/repos:/app/storage/repos
+      - ./storage/builds:/app/storage/builds
+      - ./storage/logs:/app/storage/logs
+      - ./storage/certs:/app/storage/certs
+      - ./storage/volumes:/app/storage/volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://glide:glide@postgres:5432/glide
+      WORKER_INTERVAL_MS: 10000
+    volumes:
+      - ./storage/repos:/app/storage/repos
+      - ./storage/builds:/app/storage/builds
+      - ./storage/logs:/app/storage/logs
+      - ./storage/certs:/app/storage/certs
+      - ./storage/volumes:/app/storage/volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        VITE_API_URL: http://localhost:3001
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres-data:

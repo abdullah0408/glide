@@ -19,3 +19,12 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+model Domain {
+  id     String @id @default(cuid())
+  domain String @unique
+
+  ssl Boolean @default(false)
+
+  createdAt DateTime @default(now())
+}
