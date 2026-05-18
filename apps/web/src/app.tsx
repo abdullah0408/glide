@@ -1,83 +1,116 @@
+import type { Domain, DomainStatus } from "@glide/shared";
 import { type FormEvent, useEffect, useState } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
-const SESSION_EMAIL_KEY = "glide:user-email";
-
-type User = {
-  id: string;
-  name: string;
-  email: string;
-  avatar: string | null;
-  role: string;
-  createdAt: string;
-  updatedAt: string;
-};
 
 type ApiSuccess<T> = {
   success: true;
   data: T;
 };
 
-type FormState = {
-  name: string;
-  email: string;
-  password: string;
-  avatar: string;
+type ApiError = {
+  error?: string;
 };
 
+const STATUS_LABELS: Record<DomainStatus, string> = {
+  pending: "Pending",
+  validating_dns: "Validating DNS",
+  generating_ssl: "Generating SSL",
+  active: "Active",
+  failed: "Failed",
+  domain_not_found: "DNS not found"
+};
+
+const LIVE_STATUSES = new Set<DomainStatus>([
+  "pending",
+  "validating_dns",
+  "generating_ssl"
+]);
+
+async function readPayload<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+function getErrorMessage(payload: ApiSuccess<unknown> | ApiError, fallback: string) {
+  return "error" in payload ? payload.error ?? fallback : fallback;
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short"
+  }).format(new Date(value));
+}
+
 export function App() {
-  const [form, setForm] = useState<FormState>({
-    name: "",
-    email: "",
-    password: "",
-    avatar: ""
-  });
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [createdUser, setCreatedUser] = useState<User | null>(null);
+  const [domains, setDomains] = useState<Domain[]>([]);
+  const [domainInput, setDomainInput] = useState("");
   const [message, setMessage] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [retryingDomainId, setRetryingDomainId] = useState<string | null>(null);
+
+  async function loadDomains(options: { silent?: boolean } = {}) {
+    if (!options.silent) {
+      setIsLoading(true);
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/api/domains`);
+      const payload = await readPayload<ApiSuccess<Domain[]> | ApiError>(response);
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to load domains"));
+        return;
+      }
+
+      setDomains(payload.data);
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      if (!options.silent) {
+        setIsLoading(false);
+      }
+    }
+  }
 
   useEffect(() => {
-    setSessionEmail(localStorage.getItem(SESSION_EMAIL_KEY));
+    void loadDomains();
+
+    const interval = window.setInterval(() => {
+      void loadDomains({ silent: true });
+    }, 5000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
   }, []);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleAddDomain(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsSubmitting(true);
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/api/users`, {
+      const response = await fetch(`${API_URL}/api/domains`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          name: form.name,
-          email: form.email,
-          password: form.password,
-          avatar: form.avatar || undefined
+          domain: domainInput
         })
       });
+      const payload = await readPayload<ApiSuccess<Domain> | ApiError>(response);
 
-      const payload = await response.json();
-
-      if (!response.ok) {
-        setMessage(payload.error ?? "Unable to create user");
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to add domain"));
         return;
       }
 
-      const user = (payload as ApiSuccess<User>).data;
-      localStorage.setItem(SESSION_EMAIL_KEY, user.email);
-      setSessionEmail(user.email);
-      setCreatedUser(user);
-      setForm({
-        name: "",
-        email: "",
-        password: "",
-        avatar: ""
-      });
-      setMessage("User created and signed in.");
+      setDomainInput("");
+      setMessage(`${payload.data.domain} added.`);
+      await loadDomains({ silent: true });
     } catch {
       setMessage("Unable to reach the API.");
     } finally {
@@ -85,105 +118,141 @@ export function App() {
     }
   }
 
-  function handleSignOut() {
-    localStorage.removeItem(SESSION_EMAIL_KEY);
-    setSessionEmail(null);
-    setCreatedUser(null);
-    setMessage("Signed out.");
+  async function handleRetry(id: string) {
+    setRetryingDomainId(id);
+    setMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/domains/${id}/retry`, {
+        method: "POST"
+      });
+      const payload = await readPayload<ApiSuccess<Domain> | ApiError>(response);
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to retry domain"));
+        return;
+      }
+
+      setMessage(`${payload.data.domain} retry started.`);
+      await loadDomains({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setRetryingDomainId(null);
+    }
   }
 
+  const activeCount = domains.filter((domain) => domain.status === "active").length;
+  const runningCount = domains.filter((domain) =>
+    LIVE_STATUSES.has(domain.status)
+  ).length;
+  const failedCount = domains.filter((domain) =>
+    ["failed", "domain_not_found"].includes(domain.status)
+  ).length;
+
   return (
-    <main className="shell" aria-label="User signup test">
-      <section className="auth-panel">
-        <div className="panel-header">
+    <main className="shell" aria-label="Domain dashboard">
+      <section className="workspace">
+        <header className="topbar">
           <div>
-            <p className="eyebrow">Glide test auth</p>
-            <h1>Create User</h1>
+            <p className="eyebrow">Glide domains</p>
+            <h1>SSL Orchestration</h1>
           </div>
 
-          {sessionEmail ? (
-            <button className="secondary-button" type="button" onClick={handleSignOut}>
-              Sign out
-            </button>
-          ) : null}
-        </div>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => void loadDomains()}
+            disabled={isLoading}
+          >
+            {isLoading ? "Refreshing" : "Refresh"}
+          </button>
+        </header>
 
-        {sessionEmail ? (
-          <div className="session-box">
-            <span>Signed in as</span>
-            <strong>{sessionEmail}</strong>
+        <section className="metrics" aria-label="Domain status totals">
+          <div>
+            <span>Total</span>
+            <strong>{domains.length}</strong>
           </div>
-        ) : (
-          <form className="signup-form" onSubmit={handleSubmit}>
-            <label>
-              Name
-              <input
-                value={form.name}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, name: event.target.value }))
-                }
-                placeholder="Ada Lovelace"
-              />
-            </label>
+          <div>
+            <span>Active</span>
+            <strong>{activeCount}</strong>
+          </div>
+          <div>
+            <span>Running</span>
+            <strong>{runningCount}</strong>
+          </div>
+          <div>
+            <span>Needs action</span>
+            <strong>{failedCount}</strong>
+          </div>
+        </section>
 
-            <label>
-              Email
-              <input
-                type="email"
-                value={form.email}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, email: event.target.value }))
-                }
-                placeholder="ada@example.com"
-              />
-            </label>
-
-            <label>
-              Password
-              <input
-                type="password"
-                value={form.password}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    password: event.target.value
-                  }))
-                }
-                placeholder="Plain text for testing"
-              />
-            </label>
-
-            <label>
-              Avatar URL
-              <input
-                value={form.avatar}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, avatar: event.target.value }))
-                }
-                placeholder="https://example.com/avatar.png"
-              />
-            </label>
-
-            <button className="primary-button" type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Creating..." : "Create user"}
-            </button>
-          </form>
-        )}
+        <form className="domain-form" onSubmit={handleAddDomain}>
+          <label>
+            Domain
+            <input
+              value={domainInput}
+              onChange={(event) => setDomainInput(event.target.value)}
+              placeholder="api.example.com"
+            />
+          </label>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={isSubmitting || !domainInput.trim()}
+          >
+            {isSubmitting ? "Adding" : "Add domain"}
+          </button>
+        </form>
 
         {message ? <p className="message">{message}</p> : null}
 
-        {createdUser ? (
-          <dl className="user-summary">
-            <div>
-              <dt>Role</dt>
-              <dd>{createdUser.role}</dd>
-            </div>
-            <div>
-              <dt>User ID</dt>
-              <dd>{createdUser.id}</dd>
-            </div>
-          </dl>
-        ) : null}
+        <section className="domain-list" aria-label="Domains">
+          <div className="list-head">
+            <span>Domain</span>
+            <span>Status</span>
+            <span>SSL</span>
+            <span>Updated</span>
+            <span>Action</span>
+          </div>
+
+          {isLoading && domains.length === 0 ? (
+            <p className="empty-state">Loading domains.</p>
+          ) : null}
+
+          {!isLoading && domains.length === 0 ? (
+            <p className="empty-state">No domains yet.</p>
+          ) : null}
+
+          {domains.map((domain) => (
+            <article className="domain-row" key={domain.id}>
+              <div className="domain-name">
+                <strong>{domain.domain}</strong>
+                {domain.lastError ? <span>{domain.lastError}</span> : null}
+              </div>
+
+              <span className={`status-pill status-${domain.status}`}>
+                {STATUS_LABELS[domain.status]}
+              </span>
+
+              <span className={`ssl-pill ssl-${domain.sslStatus}`}>
+                {domain.sslStatus}
+              </span>
+
+              <time dateTime={domain.updatedAt}>{formatDate(domain.updatedAt)}</time>
+
+              <button
+                className="secondary-button compact"
+                type="button"
+                onClick={() => void handleRetry(domain.id)}
+                disabled={retryingDomainId === domain.id}
+              >
+                {retryingDomainId === domain.id ? "Retrying" : "Retry"}
+              </button>
+            </article>
+          ))}
+        </section>
       </section>
     </main>
   );

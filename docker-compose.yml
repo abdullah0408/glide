@@ -15,6 +15,21 @@ services:
       timeout: 5s
       retries: 5
 
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: glide-caddy
+    environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/gateway/generated:/etc/caddy/sites
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -23,6 +38,14 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 3001
       DATABASE_URL: postgresql://glide:glide@postgres:5432/glide
+      SERVER_PUBLIC_IP: ${SERVER_PUBLIC_IP:-}
+      PUBLIC_IP_LOOKUP_URL: ${PUBLIC_IP_LOOKUP_URL:-https://api.ipify.org}
+      CADDY_SITES_DIR: /etc/caddy/sites
+      CADDY_CONTAINER_NAME: glide-caddy
+      CADDY_CONFIG_PATH: /etc/caddy/Caddyfile
+      SSL_POLL_INTERVAL_MS: ${SSL_POLL_INTERVAL_MS:-5000}
+      SSL_MAX_ATTEMPTS: ${SSL_MAX_ATTEMPTS:-24}
+      DNS_TIMEOUT_MS: ${DNS_TIMEOUT_MS:-5000}
     ports:
       - "3001:3001"
     volumes:
@@ -31,9 +54,13 @@ services:
       - ./storage/logs:/app/storage/logs
       - ./storage/certs:/app/storage/certs
       - ./storage/volumes:/app/storage/volumes
+      - ./infra/gateway/generated:/etc/caddy/sites
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
+      caddy:
+        condition: service_started
 
   worker:
     build:
@@ -65,3 +92,5 @@ services:
 
 volumes:
   postgres-data:
+  caddy-data:
+  caddy-config:

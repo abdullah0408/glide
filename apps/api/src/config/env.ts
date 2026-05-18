@@ -13,8 +13,28 @@ config({
   path: existsSync(apiEnvPath) ? apiEnvPath : rootEnvPath
 });
 
+function numberFromEnv(name: string, fallback: number): number {
+  const value = process.env[name];
+
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export const env = {
   host: process.env.API_HOST ?? "0.0.0.0",
   port: Number(process.env.API_PORT ?? 3001),
-  databaseUrl: process.env.DATABASE_URL
+  databaseUrl: process.env.DATABASE_URL,
+  serverPublicIp: process.env.SERVER_PUBLIC_IP,
+  publicIpLookupUrl: process.env.PUBLIC_IP_LOOKUP_URL ?? "https://api.ipify.org",
+  caddySitesDir:
+    process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
+  caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
+  caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
+  sslPollIntervalMs: numberFromEnv("SSL_POLL_INTERVAL_MS", 5000),
+  sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
+  dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000)
 };

@@ -28,4 +28,11 @@ export type Deployment = {
 };
 
 export { createLogger } from "./logger.js";
+export { DOMAIN_STATUSES, SSL_STATUSES } from "./domain.js";
+export type {
+  Domain,
+  DomainStatus,
+  DomainStatusResponse,
+  SslStatus,
+} from "./domain.js";
 export type { LogContext, Logger, LoggerOptions, LogLevel } from "./logger.js";

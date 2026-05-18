@@ -37,6 +37,8 @@ RUN pnpm install --prod --frozen-lockfile
 
 FROM base AS runner
 
+RUN apk add --no-cache docker-cli
+
 ENV NODE_ENV="production"
 ENV API_HOST="0.0.0.0"
 ENV API_PORT="3001"

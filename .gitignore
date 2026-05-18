@@ -6,6 +6,7 @@ build/
 .env.local
 *.log
 *.tsbuildinfo
+.pnpm-store/
 
 storage/repos/*
 storage/builds/*

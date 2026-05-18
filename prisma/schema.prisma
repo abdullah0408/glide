@@ -6,6 +6,22 @@ datasource db {
   provider = "postgresql"
 }
 
+enum DomainStatus {
+  pending
+  validating_dns
+  generating_ssl
+  active
+  failed
+  domain_not_found
+}
+
+enum SslStatus {
+  pending
+  requesting
+  active
+  failed
+}
+
 model User {
   id String @id @default(cuid())
 
@@ -24,7 +40,12 @@ model Domain {
   id     String @id @default(cuid())
   domain String @unique
 
-  ssl Boolean @default(false)
+  status         DomainStatus @default(pending)
+  sslStatus      SslStatus    @default(pending)
+  dnsResolved    Boolean      @default(false)
+  httpsReachable Boolean      @default(false)
+  lastError      String?
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

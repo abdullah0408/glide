@@ -1,0 +1,5 @@
+{
+	email {$ADMIN_EMAIL:admin@example.com}
+}
+
+import /etc/caddy/sites/*.caddy
