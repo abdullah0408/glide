@@ -1,0 +1,109 @@
+import type { RequestHandler } from "express";
+import { env } from "../../config/env.js";
+import { sendSuccess } from "../../utils/api-response.js";
+import { projectService } from "./project.service.js";
+import { validateCreateProject } from "./project.validation.js";
+
+type ProjectController = {
+  create: RequestHandler;
+  getAll: RequestHandler;
+  deploy: RequestHandler;
+  getDeployments: RequestHandler;
+  getDeployment: RequestHandler;
+};
+
+export const projectController: ProjectController = {
+  create: async (request, response, next) => {
+    try {
+      const validation = validateCreateProject(
+        request.body,
+        env.deploymentBaseDomain
+      );
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const project = await projectService.createProject(validation.data);
+
+      if (!project) {
+        response.status(409).json({ error: "Project domain already exists" });
+        return;
+      }
+
+      sendSuccess(response, project, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getAll: async (_request, response, next) => {
+    try {
+      const projects = await projectService.getProjects();
+      sendSuccess(response, projects);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  deploy: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const deployment = await projectService.deployProject(id);
+
+      if (!deployment) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, deployment, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getDeployments: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const deployments = await projectService.getDeployments(id);
+      sendSuccess(response, deployments);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getDeployment: async (request, response, next) => {
+    try {
+      const { deploymentId } = request.params;
+
+      if (!deploymentId) {
+        response.status(400).json({ error: "deploymentId is required" });
+        return;
+      }
+
+      const deployment = await projectService.getDeployment(deploymentId);
+
+      if (!deployment) {
+        response.status(404).json({ error: "Deployment not found" });
+        return;
+      }
+
+      sendSuccess(response, deployment);
+    } catch (error) {
+      next(error);
+    }
+  }
+};

@@ -34,6 +34,11 @@ export const env = {
     process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
   caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
   caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
+  deploymentReposDir:
+    process.env.DEPLOYMENT_REPOS_DIR ?? resolve(rootDir, "storage/repos"),
+  deploymentDockerNetwork: process.env.DEPLOYMENT_DOCKER_NETWORK ?? "glide_default",
+  deploymentBaseDomain: process.env.DEPLOYMENT_BASE_DOMAIN ?? "localhost",
+  deploymentPublicPort: numberFromEnv("DEPLOYMENT_PUBLIC_PORT", 80),
   sslPollIntervalMs: numberFromEnv("SSL_POLL_INTERVAL_MS", 5000),
   sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
   dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000)

@@ -21,8 +21,8 @@ services:
     environment:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CADDY_HTTP_PORT:-8081}:80"
+      - "${CADDY_HTTPS_PORT:-8443}:443"
     volumes:
       - ./infra/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/gateway/generated:/etc/caddy/sites
@@ -43,6 +43,10 @@ services:
       CADDY_SITES_DIR: /etc/caddy/sites
       CADDY_CONTAINER_NAME: glide-caddy
       CADDY_CONFIG_PATH: /etc/caddy/Caddyfile
+      DEPLOYMENT_REPOS_DIR: /app/storage/repos
+      DEPLOYMENT_DOCKER_NETWORK: glide_default
+      DEPLOYMENT_BASE_DOMAIN: ${DEPLOYMENT_BASE_DOMAIN:-localhost}
+      DEPLOYMENT_PUBLIC_PORT: ${DEPLOYMENT_PUBLIC_PORT:-8081}
       SSL_POLL_INTERVAL_MS: ${SSL_POLL_INTERVAL_MS:-5000}
       SSL_MAX_ATTEMPTS: ${SSL_MAX_ATTEMPTS:-24}
       DNS_TIMEOUT_MS: ${DNS_TIMEOUT_MS:-5000}

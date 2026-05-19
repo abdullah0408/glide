@@ -1,0 +1,137 @@
+import { domainToASCII } from "node:url";
+import { normalizeDomain } from "../domain/domain.validation.js";
+import type { CreateProjectInput } from "./project.types.js";
+
+const DEFAULT_BUILD_COMMAND = "npm run build";
+const DEFAULT_START_COMMAND = "npm run start";
+const DEFAULT_PORT = 3000;
+const GIT_URL_PATTERN =
+  /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?|git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/;
+const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
+
+type ValidationResult =
+  | {
+      success: true;
+      data: CreateProjectInput;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+function normalizeText(value: unknown, field: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`${field} is required`);
+  }
+
+  return trimmed;
+}
+
+function normalizeRootDirectory(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    return ".";
+  }
+
+  const rootDirectory = normalizeText(value, "rootDirectory")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+
+  if (!rootDirectory || rootDirectory === ".") {
+    return ".";
+  }
+
+  if (
+    rootDirectory.includes("..") ||
+    rootDirectory.includes("\\") ||
+    !SAFE_DIRECTORY_PATTERN.test(rootDirectory)
+  ) {
+    throw new Error("rootDirectory must be a safe relative path");
+  }
+
+  return rootDirectory;
+}
+
+function normalizeCommand(value: unknown, fallback: string, field: string): string {
+  if (value === undefined || value === null || value === "") {
+    return fallback;
+  }
+
+  return normalizeText(value, field);
+}
+
+function normalizePort(value: unknown): number {
+  if (value === undefined || value === null || value === "") {
+    return DEFAULT_PORT;
+  }
+
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("port must be an integer between 1 and 65535");
+  }
+
+  return port;
+}
+
+function slugifyName(name: string): string {
+  const ascii = domainToASCII(name.toLowerCase());
+  const slug = ascii
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+
+  return slug || "app";
+}
+
+export function defaultProjectDomain(name: string, baseDomain: string): string {
+  return normalizeDomain(`${slugifyName(name)}.${baseDomain}`);
+}
+
+export function validateCreateProject(
+  body: unknown,
+  baseDomain: string
+): ValidationResult {
+  const data = body as Record<string, unknown>;
+
+  try {
+    const name = normalizeText(data.name, "name");
+    const repositoryUrl = normalizeText(data.repositoryUrl, "repositoryUrl");
+
+    if (!GIT_URL_PATTERN.test(repositoryUrl)) {
+      throw new Error("repositoryUrl must be a GitHub repository URL");
+    }
+
+    return {
+      success: true,
+      data: {
+        name,
+        repositoryUrl,
+        rootDirectory: normalizeRootDirectory(data.rootDirectory),
+        buildCommand: normalizeCommand(
+          data.buildCommand,
+          DEFAULT_BUILD_COMMAND,
+          "buildCommand"
+        ),
+        startCommand: normalizeCommand(
+          data.startCommand,
+          DEFAULT_START_COMMAND,
+          "startCommand"
+        ),
+        port: normalizePort(data.port),
+        domain:
+          typeof data.domain === "string" && data.domain.trim()
+            ? normalizeDomain(data.domain)
+            : defaultProjectDomain(name, baseDomain)
+      }
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "invalid project"
+    };
+  }
+}

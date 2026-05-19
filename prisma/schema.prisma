@@ -22,6 +22,16 @@ enum SslStatus {
   failed
 }
 
+enum DeploymentStatus {
+  queued
+  cloning
+  building
+  deploying
+  running
+  failed
+  stopped
+}
+
 model User {
   id String @id @default(cuid())
 
@@ -48,4 +58,39 @@ model Domain {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Project {
+  id String @id @default(cuid())
+
+  name         String
+  repositoryUrl String
+  rootDirectory String @default(".")
+  buildCommand  String @default("npm run build")
+  startCommand  String @default("npm run start")
+  port          Int    @default(3000)
+  domain        String @unique
+
+  deployments Deployment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Deployment {
+  id String @id @default(cuid())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  status        DeploymentStatus @default(queued)
+  commitSha     String?
+  imageTag      String?
+  containerName String?
+  logs          String @default("")
+  error         String?
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  finishedAt DateTime?
 }

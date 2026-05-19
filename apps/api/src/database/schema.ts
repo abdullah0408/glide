@@ -1,0 +1,108 @@
+import { query } from "./query.js";
+
+export async function ensureDatabaseSchema(): Promise<void> {
+  await query(`
+    DO $$
+    BEGIN
+      CREATE TYPE "DomainStatus" AS ENUM (
+        'pending',
+        'validating_dns',
+        'generating_ssl',
+        'active',
+        'failed',
+        'domain_not_found'
+      );
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      CREATE TYPE "SslStatus" AS ENUM (
+        'pending',
+        'requesting',
+        'active',
+        'failed'
+      );
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      CREATE TYPE "DeploymentStatus" AS ENUM (
+        'queued',
+        'cloning',
+        'building',
+        'deploying',
+        'running',
+        'failed',
+        'stopped'
+      );
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "User" (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      email text NOT NULL UNIQUE,
+      password text NOT NULL,
+      avatar text,
+      role text NOT NULL DEFAULT 'user',
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "Domain" (
+      id text PRIMARY KEY,
+      domain text NOT NULL UNIQUE,
+      status "DomainStatus" NOT NULL DEFAULT 'pending',
+      "sslStatus" "SslStatus" NOT NULL DEFAULT 'pending',
+      "dnsResolved" boolean NOT NULL DEFAULT false,
+      "httpsReachable" boolean NOT NULL DEFAULT false,
+      "lastError" text,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "Project" (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      "repositoryUrl" text NOT NULL,
+      "rootDirectory" text NOT NULL DEFAULT '.',
+      "buildCommand" text NOT NULL DEFAULT 'npm run build',
+      "startCommand" text NOT NULL DEFAULT 'npm run start',
+      port integer NOT NULL DEFAULT 3000,
+      domain text NOT NULL UNIQUE,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "Deployment" (
+      id text PRIMARY KEY,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      status "DeploymentStatus" NOT NULL DEFAULT 'queued',
+      "commitSha" text,
+      "imageTag" text,
+      "containerName" text,
+      logs text NOT NULL DEFAULT '',
+      error text,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "finishedAt" timestamp(3)
+    );
+  `);
+}

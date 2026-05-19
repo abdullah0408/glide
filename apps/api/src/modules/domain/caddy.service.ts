@@ -44,7 +44,7 @@ function domainConfigFilename(domain: string): string {
 }
 
 export const caddyService = {
-  async generateDomainConfig(domain: string): Promise<string> {
+  async writeSiteConfig(domain: string, configBody: string): Promise<string> {
     const normalized = normalizeDomain(domain);
     await fs.mkdir(env.caddySitesDir, { recursive: true });
 
@@ -56,7 +56,6 @@ export const caddyService = {
       throw new Error("Resolved Caddy config path escaped sites directory");
     }
 
-    const configBody = `${normalized} {\n\trespond "SSL Active"\n}\n`;
     await fs.writeFile(resolvedFilePath, configBody, { mode: 0o600 });
 
     logger.info("generated caddy domain config", {
@@ -65,6 +64,19 @@ export const caddyService = {
     });
 
     return resolvedFilePath;
+  },
+
+  generateDomainConfig(domain: string): Promise<string> {
+    const normalized = normalizeDomain(domain);
+    return this.writeSiteConfig(normalized, `${normalized} {\n\trespond "SSL Active"\n}\n`);
+  },
+
+  generateReverseProxyConfig(domain: string, upstream: string): Promise<string> {
+    const normalized = normalizeDomain(domain);
+    return this.writeSiteConfig(
+      normalized,
+      `${normalized} {\n\treverse_proxy ${upstream}\n}\n`
+    );
   },
 
   async validateConfig(): Promise<void> {
@@ -79,6 +91,12 @@ export const caddyService = {
 
   async applyDomain(domain: string): Promise<void> {
     await this.generateDomainConfig(domain);
+    await this.validateConfig();
+    await this.reload();
+  },
+
+  async applyReverseProxy(domain: string, upstream: string): Promise<void> {
+    await this.generateReverseProxyConfig(domain, upstream);
     await this.validateConfig();
     await this.reload();
   }

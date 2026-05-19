@@ -1,0 +1,275 @@
+import { randomBytes } from "node:crypto";
+import { query } from "../../database/query.js";
+import type {
+  CreateProjectInput,
+  DeploymentPatch,
+  DeploymentRecord,
+  ProjectRecord
+} from "./project.types.js";
+
+function createId(prefix: string): string {
+  return `${prefix}_${randomBytes(8).toString("hex")}`;
+}
+
+const projectSelect = `
+  SELECT
+    id,
+    name,
+    "repositoryUrl",
+    "rootDirectory",
+    "buildCommand",
+    "startCommand",
+    port,
+    domain,
+    "createdAt",
+    "updatedAt"
+  FROM "Project"
+`;
+
+const deploymentSelect = `
+  SELECT
+    id,
+    "projectId",
+    status,
+    "commitSha",
+    "imageTag",
+    "containerName",
+    logs,
+    error,
+    "createdAt",
+    "updatedAt",
+    "finishedAt"
+  FROM "Deployment"
+`;
+
+const projectReturning = `
+  RETURNING
+    id,
+    name,
+    "repositoryUrl",
+    "rootDirectory",
+    "buildCommand",
+    "startCommand",
+    port,
+    domain,
+    "createdAt",
+    "updatedAt"
+`;
+
+const deploymentReturning = `
+  RETURNING
+    id,
+    "projectId",
+    status,
+    "commitSha",
+    "imageTag",
+    "containerName",
+    logs,
+    error,
+    "createdAt",
+    "updatedAt",
+    "finishedAt"
+`;
+
+export const projectRepository = {
+  async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
+    const id = createId("project");
+    const rows = await query<ProjectRecord>(
+      `
+        INSERT INTO "Project" (
+          id,
+          name,
+          "repositoryUrl",
+          "rootDirectory",
+          "buildCommand",
+          "startCommand",
+          port,
+          domain,
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+        ${projectReturning}
+      `,
+      [
+        id,
+        input.name,
+        input.repositoryUrl,
+        input.rootDirectory,
+        input.buildCommand,
+        input.startCommand,
+        input.port,
+        input.domain
+      ]
+    );
+
+    return rows[0] as ProjectRecord;
+  },
+
+  async findProjectById(id: string): Promise<ProjectRecord | null> {
+    const rows = await query<ProjectRecord>(
+      `
+        ${projectSelect}
+        WHERE id = $1
+      `,
+      [id]
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async findProjectByDomain(domain: string): Promise<ProjectRecord | null> {
+    const rows = await query<ProjectRecord>(
+      `
+        ${projectSelect}
+        WHERE domain = $1
+      `,
+      [domain]
+    );
+
+    return rows[0] ?? null;
+  },
+
+  findProjects(): Promise<ProjectRecord[]> {
+    return query<ProjectRecord>(`
+      ${projectSelect}
+      ORDER BY "createdAt" DESC
+    `);
+  },
+
+  async createDeployment(projectId: string): Promise<DeploymentRecord> {
+    const id = createId("deployment");
+    const rows = await query<DeploymentRecord>(
+      `
+        INSERT INTO "Deployment" (
+          id,
+          "projectId",
+          status,
+          logs,
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES ($1, $2, 'queued'::"DeploymentStatus", '', NOW(), NOW())
+        ${deploymentReturning}
+      `,
+      [id, projectId]
+    );
+
+    return rows[0] as DeploymentRecord;
+  },
+
+  async findDeploymentById(id: string): Promise<DeploymentRecord | null> {
+    const rows = await query<DeploymentRecord>(
+      `
+        ${deploymentSelect}
+        WHERE id = $1
+      `,
+      [id]
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async findDeploymentsByProject(projectId: string): Promise<DeploymentRecord[]> {
+    return query<DeploymentRecord>(
+      `
+        ${deploymentSelect}
+        WHERE "projectId" = $1
+        ORDER BY "createdAt" DESC
+      `,
+      [projectId]
+    );
+  },
+
+  async findLatestDeployment(
+    projectId: string
+  ): Promise<DeploymentRecord | null> {
+    const rows = await query<DeploymentRecord>(
+      `
+        ${deploymentSelect}
+        WHERE "projectId" = $1
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      `,
+      [projectId]
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async findLatestDeployments(): Promise<Map<string, DeploymentRecord>> {
+    const rows = await query<DeploymentRecord>(`
+      SELECT DISTINCT ON ("projectId")
+        id,
+        "projectId",
+        status,
+        "commitSha",
+        "imageTag",
+        "containerName",
+        logs,
+        error,
+        "createdAt",
+        "updatedAt",
+        "finishedAt"
+      FROM "Deployment"
+      ORDER BY "projectId", "createdAt" DESC
+    `);
+
+    return new Map(rows.map((row) => [row.projectId, row]));
+  },
+
+  async updateDeployment(
+    id: string,
+    patch: DeploymentPatch
+  ): Promise<DeploymentRecord> {
+    const rows = await query<DeploymentRecord>(
+      `
+        UPDATE "Deployment"
+        SET
+          status = COALESCE($2::"DeploymentStatus", status),
+          "commitSha" = COALESCE($3::text, "commitSha"),
+          "imageTag" = COALESCE($4::text, "imageTag"),
+          "containerName" = COALESCE($5::text, "containerName"),
+          logs = COALESCE($6::text, logs),
+          error = CASE
+            WHEN $7::boolean THEN $8::text
+            ELSE error
+          END,
+          "finishedAt" = CASE
+            WHEN $9::boolean THEN $10::timestamp
+            ELSE "finishedAt"
+          END,
+          "updatedAt" = NOW()
+        WHERE id = $1
+        ${deploymentReturning}
+      `,
+      [
+        id,
+        patch.status ?? null,
+        patch.commitSha ?? null,
+        patch.imageTag ?? null,
+        patch.containerName ?? null,
+        patch.logs ?? null,
+        Object.hasOwn(patch, "error"),
+        patch.error ?? null,
+        Object.hasOwn(patch, "finishedAt"),
+        patch.finishedAt ?? null
+      ]
+    );
+
+    return rows[0] as DeploymentRecord;
+  },
+
+  async appendDeploymentLogs(id: string, chunk: string): Promise<void> {
+    await query(
+      `
+        UPDATE "Deployment"
+        SET
+          logs = logs || $2,
+          "updatedAt" = NOW()
+        WHERE id = $1
+      `,
+      [id, chunk]
+    );
+  }
+};
