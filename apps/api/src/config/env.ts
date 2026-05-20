@@ -10,7 +10,7 @@ const apiEnvPath = resolve(apiDir, ".env");
 const rootEnvPath = resolve(rootDir, ".env");
 
 config({
-  path: existsSync(apiEnvPath) ? apiEnvPath : rootEnvPath
+  path: existsSync(apiEnvPath) ? apiEnvPath : rootEnvPath,
 });
 
 function numberFromEnv(name: string, fallback: number): number {
@@ -29,17 +29,21 @@ export const env = {
   port: Number(process.env.API_PORT ?? 3001),
   databaseUrl: process.env.DATABASE_URL,
   serverPublicIp: process.env.SERVER_PUBLIC_IP,
-  publicIpLookupUrl: process.env.PUBLIC_IP_LOOKUP_URL ?? "https://api.ipify.org",
+  publicIpLookupUrl:
+    process.env.PUBLIC_IP_LOOKUP_URL ?? "https://api.ipify.org",
   caddySitesDir:
     process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
   caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
   caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
   deploymentReposDir:
     process.env.DEPLOYMENT_REPOS_DIR ?? resolve(rootDir, "storage/repos"),
-  deploymentDockerNetwork: process.env.DEPLOYMENT_DOCKER_NETWORK ?? "glide_default",
+  deploymentDockerNetwork:
+    process.env.DEPLOYMENT_DOCKER_NETWORK ?? "glide_default",
+  deploymentNodeImage: process.env.DEPLOYMENT_NODE_IMAGE ?? "node:22-alpine",
+  deploymentHostPortStart: numberFromEnv("DEPLOYMENT_HOST_PORT_START", 3001),
   deploymentBaseDomain: process.env.DEPLOYMENT_BASE_DOMAIN ?? "localhost",
   deploymentPublicPort: numberFromEnv("DEPLOYMENT_PUBLIC_PORT", 80),
   sslPollIntervalMs: numberFromEnv("SSL_POLL_INTERVAL_MS", 5000),
   sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
-  dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000)
+  dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000),
 };

@@ -7,6 +7,7 @@ export type ProjectRecord = {
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
+  environmentVariables: string;
   port: number;
   domain: string;
   createdAt: Date;
@@ -20,6 +21,7 @@ export type DeploymentRecord = {
   commitSha: string | null;
   imageTag: string | null;
   containerName: string | null;
+  hostPort: number | null;
   logs: string;
   error: string | null;
   createdAt: Date;
@@ -33,6 +35,7 @@ export type CreateProjectInput = {
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
+  environmentVariables: string;
   port: number;
   domain: string;
 };
@@ -40,7 +43,13 @@ export type CreateProjectInput = {
 export type DeploymentPatch = Partial<
   Pick<
     DeploymentRecord,
-    "status" | "commitSha" | "imageTag" | "containerName" | "logs" | "error"
+    | "status"
+    | "commitSha"
+    | "imageTag"
+    | "containerName"
+    | "hostPort"
+    | "logs"
+    | "error"
   >
 > & {
   finishedAt?: Date | null;

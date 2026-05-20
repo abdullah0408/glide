@@ -4,7 +4,7 @@ import type {
   CreateProjectInput,
   DeploymentPatch,
   DeploymentRecord,
-  ProjectRecord
+  ProjectRecord,
 } from "./project.types.js";
 
 function createId(prefix: string): string {
@@ -19,6 +19,7 @@ const projectSelect = `
     "rootDirectory",
     "buildCommand",
     "startCommand",
+    "environmentVariables",
     port,
     domain,
     "createdAt",
@@ -34,6 +35,7 @@ const deploymentSelect = `
     "commitSha",
     "imageTag",
     "containerName",
+    "hostPort",
     logs,
     error,
     "createdAt",
@@ -50,6 +52,7 @@ const projectReturning = `
     "rootDirectory",
     "buildCommand",
     "startCommand",
+    "environmentVariables",
     port,
     domain,
     "createdAt",
@@ -64,6 +67,7 @@ const deploymentReturning = `
     "commitSha",
     "imageTag",
     "containerName",
+    "hostPort",
     logs,
     error,
     "createdAt",
@@ -83,12 +87,13 @@ export const projectRepository = {
           "rootDirectory",
           "buildCommand",
           "startCommand",
+          "environmentVariables",
           port,
           domain,
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
         ${projectReturning}
       `,
       [
@@ -98,9 +103,10 @@ export const projectRepository = {
         input.rootDirectory,
         input.buildCommand,
         input.startCommand,
+        input.environmentVariables,
         input.port,
-        input.domain
-      ]
+        input.domain,
+      ],
     );
 
     return rows[0] as ProjectRecord;
@@ -112,7 +118,7 @@ export const projectRepository = {
         ${projectSelect}
         WHERE id = $1
       `,
-      [id]
+      [id],
     );
 
     return rows[0] ?? null;
@@ -124,7 +130,7 @@ export const projectRepository = {
         ${projectSelect}
         WHERE domain = $1
       `,
-      [domain]
+      [domain],
     );
 
     return rows[0] ?? null;
@@ -152,7 +158,7 @@ export const projectRepository = {
         VALUES ($1, $2, 'queued'::"DeploymentStatus", '', NOW(), NOW())
         ${deploymentReturning}
       `,
-      [id, projectId]
+      [id, projectId],
     );
 
     return rows[0] as DeploymentRecord;
@@ -164,25 +170,27 @@ export const projectRepository = {
         ${deploymentSelect}
         WHERE id = $1
       `,
-      [id]
+      [id],
     );
 
     return rows[0] ?? null;
   },
 
-  async findDeploymentsByProject(projectId: string): Promise<DeploymentRecord[]> {
+  async findDeploymentsByProject(
+    projectId: string,
+  ): Promise<DeploymentRecord[]> {
     return query<DeploymentRecord>(
       `
         ${deploymentSelect}
         WHERE "projectId" = $1
         ORDER BY "createdAt" DESC
       `,
-      [projectId]
+      [projectId],
     );
   },
 
   async findLatestDeployment(
-    projectId: string
+    projectId: string,
   ): Promise<DeploymentRecord | null> {
     const rows = await query<DeploymentRecord>(
       `
@@ -191,7 +199,7 @@ export const projectRepository = {
         ORDER BY "createdAt" DESC
         LIMIT 1
       `,
-      [projectId]
+      [projectId],
     );
 
     return rows[0] ?? null;
@@ -206,6 +214,7 @@ export const projectRepository = {
         "commitSha",
         "imageTag",
         "containerName",
+        "hostPort",
         logs,
         error,
         "createdAt",
@@ -220,7 +229,7 @@ export const projectRepository = {
 
   async updateDeployment(
     id: string,
-    patch: DeploymentPatch
+    patch: DeploymentPatch,
   ): Promise<DeploymentRecord> {
     const rows = await query<DeploymentRecord>(
       `
@@ -230,13 +239,14 @@ export const projectRepository = {
           "commitSha" = COALESCE($3::text, "commitSha"),
           "imageTag" = COALESCE($4::text, "imageTag"),
           "containerName" = COALESCE($5::text, "containerName"),
-          logs = COALESCE($6::text, logs),
+          "hostPort" = COALESCE($6::integer, "hostPort"),
+          logs = COALESCE($7::text, logs),
           error = CASE
-            WHEN $7::boolean THEN $8::text
+            WHEN $8::boolean THEN $9::text
             ELSE error
           END,
           "finishedAt" = CASE
-            WHEN $9::boolean THEN $10::timestamp
+            WHEN $10::boolean THEN $11::timestamp
             ELSE "finishedAt"
           END,
           "updatedAt" = NOW()
@@ -249,12 +259,13 @@ export const projectRepository = {
         patch.commitSha ?? null,
         patch.imageTag ?? null,
         patch.containerName ?? null,
+        patch.hostPort ?? null,
         patch.logs ?? null,
         Object.hasOwn(patch, "error"),
         patch.error ?? null,
         Object.hasOwn(patch, "finishedAt"),
-        patch.finishedAt ?? null
-      ]
+        patch.finishedAt ?? null,
+      ],
     );
 
     return rows[0] as DeploymentRecord;
@@ -269,7 +280,7 @@ export const projectRepository = {
           "updatedAt" = NOW()
         WHERE id = $1
       `,
-      [id, chunk]
+      [id, chunk],
     );
-  }
+  },
 };

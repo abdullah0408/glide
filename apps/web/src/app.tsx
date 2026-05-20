@@ -3,7 +3,7 @@ import type {
   DeploymentStatus,
   Domain,
   DomainStatus,
-  Project
+  Project,
 } from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
@@ -24,7 +24,7 @@ const STATUS_LABELS: Record<DomainStatus, string> = {
   generating_ssl: "Generating SSL",
   active: "Active",
   failed: "Failed",
-  domain_not_found: "DNS not found"
+  domain_not_found: "DNS not found",
 };
 
 const DEPLOYMENT_LABELS: Record<DeploymentStatus, string> = {
@@ -34,28 +34,31 @@ const DEPLOYMENT_LABELS: Record<DeploymentStatus, string> = {
   deploying: "Deploying",
   running: "Running",
   failed: "Failed",
-  stopped: "Stopped"
+  stopped: "Stopped",
 };
 
 const LIVE_DEPLOYMENT_STATUSES = new Set<DeploymentStatus>([
   "queued",
   "cloning",
   "building",
-  "deploying"
+  "deploying",
 ]);
 
 async function readPayload<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-function getErrorMessage(payload: ApiSuccess<unknown> | ApiError, fallback: string) {
-  return "error" in payload ? payload.error ?? fallback : fallback;
+function getErrorMessage(
+  payload: ApiSuccess<unknown> | ApiError,
+  fallback: string,
+) {
+  return "error" in payload ? (payload.error ?? fallback) : fallback;
 }
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
-    timeStyle: "short"
+    timeStyle: "short",
   }).format(new Date(value));
 }
 
@@ -73,19 +76,22 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [message, setMessage] = useState("");
-  const [deploymentLogs, setDeploymentLogs] = useState<Record<string, Deployment>>(
-    {}
-  );
+  const [deploymentLogs, setDeploymentLogs] = useState<
+    Record<string, Deployment>
+  >({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [deployingProjectId, setDeployingProjectId] = useState<string | null>(null);
+  const [deployingProjectId, setDeployingProjectId] = useState<string | null>(
+    null,
+  );
   const [form, setForm] = useState({
     name: "",
     repositoryUrl: "",
     rootDirectory: ".",
     buildCommand: "npm run build",
     startCommand: "npm run start",
-    port: "3000"
+    environmentVariables: "",
+    port: "3000",
   });
 
   async function loadData(options: { silent?: boolean } = {}) {
@@ -96,11 +102,11 @@ export function App() {
     try {
       const [projectResponse, domainResponse] = await Promise.all([
         fetch(`${API_URL}/api/projects`),
-        fetch(`${API_URL}/api/domains`)
+        fetch(`${API_URL}/api/domains`),
       ]);
       const [projectPayload, domainPayload] = await Promise.all([
         readPayload<ApiSuccess<Project[]> | ApiError>(projectResponse),
-        readPayload<ApiSuccess<Domain[]> | ApiError>(domainResponse)
+        readPayload<ApiSuccess<Domain[]> | ApiError>(domainResponse),
       ]);
 
       if (!projectResponse.ok || !("data" in projectPayload)) {
@@ -159,7 +165,7 @@ export function App() {
             }
 
             const response = await fetch(
-              `${API_URL}/api/projects/${project.id}/deployments/${deploymentId}`
+              `${API_URL}/api/projects/${project.id}/deployments/${deploymentId}`,
             );
             const payload = await readPayload<
               ApiSuccess<Deployment> | ApiError
@@ -170,7 +176,7 @@ export function App() {
             }
 
             return [deploymentId, payload.data] as const;
-          })
+          }),
       );
 
       if (cancelled) {
@@ -179,7 +185,7 @@ export function App() {
 
       setDeploymentLogs((current) => ({
         ...current,
-        ...Object.fromEntries(results.filter((result) => result !== null))
+        ...Object.fromEntries(results.filter((result) => result !== null)),
       }));
     }
 
@@ -197,25 +203,25 @@ export function App() {
   const runningCount = useMemo(
     () =>
       projects.filter(
-        (project) => project.latestDeployment?.status === "running"
+        (project) => project.latestDeployment?.status === "running",
       ).length,
-    [projects]
+    [projects],
   );
   const buildingCount = useMemo(
     () =>
       projects.filter((project) =>
         project.latestDeployment
           ? LIVE_DEPLOYMENT_STATUSES.has(project.latestDeployment.status)
-          : false
+          : false,
       ).length,
-    [projects]
+    [projects],
   );
   const failedCount = useMemo(
     () =>
       projects.filter(
-        (project) => project.latestDeployment?.status === "failed"
+        (project) => project.latestDeployment?.status === "failed",
       ).length,
-    [projects]
+    [projects],
   );
 
   function updateField(field: keyof typeof form, value: string) {
@@ -225,7 +231,7 @@ export function App() {
       name:
         field === "repositoryUrl" && !current.name
           ? inferName(value)
-          : current.name
+          : current.name,
     }));
   }
 
@@ -238,14 +244,16 @@ export function App() {
       const response = await fetch(`${API_URL}/api/projects`, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           ...form,
-          port: Number(form.port)
-        })
+          port: Number(form.port),
+        }),
       });
-      const payload = await readPayload<ApiSuccess<Project> | ApiError>(response);
+      const payload = await readPayload<ApiSuccess<Project> | ApiError>(
+        response,
+      );
 
       if (!response.ok || !("data" in payload)) {
         setMessage(getErrorMessage(payload, "Unable to create project"));
@@ -259,7 +267,8 @@ export function App() {
         rootDirectory: ".",
         buildCommand: "npm run build",
         startCommand: "npm run start",
-        port: "3000"
+        environmentVariables: "",
+        port: "3000",
       });
       await loadData({ silent: true });
     } catch {
@@ -274,10 +283,15 @@ export function App() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/api/projects/${projectId}/deployments`, {
-        method: "POST"
-      });
-      const payload = await readPayload<ApiSuccess<unknown> | ApiError>(response);
+      const response = await fetch(
+        `${API_URL}/api/projects/${projectId}/deployments`,
+        {
+          method: "POST",
+        },
+      );
+      const payload = await readPayload<ApiSuccess<unknown> | ApiError>(
+        response,
+      );
 
       if (!response.ok || !("data" in payload)) {
         setMessage(getErrorMessage(payload, "Unable to start deployment"));
@@ -336,7 +350,9 @@ export function App() {
             Repository URL
             <input
               value={form.repositoryUrl}
-              onChange={(event) => updateField("repositoryUrl", event.target.value)}
+              onChange={(event) =>
+                updateField("repositoryUrl", event.target.value)
+              }
               placeholder="https://github.com/acme/next-app"
             />
           </label>
@@ -382,11 +398,24 @@ export function App() {
           </label>
 
           <label>
-            Port
+            Container port
             <input
               value={form.port}
               inputMode="numeric"
               onChange={(event) => updateField("port", event.target.value)}
+            />
+          </label>
+
+          <label className="wide-field">
+            Environment variables
+            <textarea
+              value={form.environmentVariables}
+              onChange={(event) =>
+                updateField("environmentVariables", event.target.value)
+              }
+              placeholder={
+                "NEXT_PUBLIC_API_URL=https://example.com\nNODE_ENV=production"
+              }
             />
           </label>
 
@@ -398,7 +427,8 @@ export function App() {
               !form.repositoryUrl.trim() ||
               !form.name.trim() ||
               !form.buildCommand.trim() ||
-              !form.startCommand.trim()
+              !form.startCommand.trim() ||
+              !form.port.trim()
             }
           >
             {isSubmitting ? "Deploying" : "Deploy"}
@@ -431,7 +461,7 @@ export function App() {
                     <span>{project.repositoryUrl}</span>
                   </div>
                   <a href={project.url} target="_blank" rel="noreferrer">
-                    {project.domain}
+                    {project.url.replace(/^https?:\/\//, "")}
                   </a>
                 </div>
 
@@ -441,7 +471,14 @@ export function App() {
                   </span>
                   <span>{project.rootDirectory}</span>
                   <span>
-                    {deployment ? formatDate(deployment.updatedAt) : "Not deployed"}
+                    {deployment?.hostPort
+                      ? `:${deployment.hostPort} -> :${project.port}`
+                      : `container :${project.port}`}
+                  </span>
+                  <span>
+                    {deployment
+                      ? formatDate(deployment.updatedAt)
+                      : "Not deployed"}
                   </span>
                 </div>
 
@@ -494,7 +531,9 @@ export function App() {
                   {domain.sslStatus}
                 </span>
 
-                <time dateTime={domain.updatedAt}>{formatDate(domain.updatedAt)}</time>
+                <time dateTime={domain.updatedAt}>
+                  {formatDate(domain.updatedAt)}
+                </time>
               </article>
             ))}
           </div>

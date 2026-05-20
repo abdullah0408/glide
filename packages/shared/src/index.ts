@@ -17,6 +17,8 @@ export type Deployment = {
   commitSha: string | null;
   imageTag: string | null;
   containerName: string | null;
+  hostPort: number | null;
+  url: string | null;
   logs: string;
   error: string | null;
   createdAt: string;
@@ -31,6 +33,8 @@ export type ProjectDeploymentSummary = Pick<
   | "commitSha"
   | "imageTag"
   | "containerName"
+  | "hostPort"
+  | "url"
   | "error"
   | "createdAt"
   | "updatedAt"
@@ -44,6 +48,7 @@ export type Project = {
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
+  environmentVariables: string;
   port: number;
   domain: string;
   url: string;

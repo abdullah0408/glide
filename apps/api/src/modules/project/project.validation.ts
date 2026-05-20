@@ -8,6 +8,7 @@ const DEFAULT_PORT = 3000;
 const GIT_URL_PATTERN =
   /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?|git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/;
 const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type ValidationResult =
   | {
@@ -56,7 +57,11 @@ function normalizeRootDirectory(value: unknown): string {
   return rootDirectory;
 }
 
-function normalizeCommand(value: unknown, fallback: string, field: string): string {
+function normalizeCommand(
+  value: unknown,
+  fallback: string,
+  field: string,
+): string {
   if (value === undefined || value === null || value === "") {
     return fallback;
   }
@@ -77,6 +82,38 @@ function normalizePort(value: unknown): number {
   return port;
 }
 
+function normalizeEnvironmentVariables(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    return "";
+  }
+
+  if (typeof value === "string" && !value.trim()) {
+    return "";
+  }
+
+  const raw = normalizeText(value, "environmentVariables");
+  const lines = raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+
+  for (const line of lines) {
+    const separatorIndex = line.indexOf("=");
+
+    if (separatorIndex <= 0) {
+      throw new Error("environmentVariables must use KEY=value lines");
+    }
+
+    const key = line.slice(0, separatorIndex);
+
+    if (!ENV_KEY_PATTERN.test(key)) {
+      throw new Error(`Invalid environment variable name: ${key}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 function slugifyName(name: string): string {
   const ascii = domainToASCII(name.toLowerCase());
   const slug = ascii
@@ -93,7 +130,7 @@ export function defaultProjectDomain(name: string, baseDomain: string): string {
 
 export function validateCreateProject(
   body: unknown,
-  baseDomain: string
+  baseDomain: string,
 ): ValidationResult {
   const data = body as Record<string, unknown>;
 
@@ -114,24 +151,27 @@ export function validateCreateProject(
         buildCommand: normalizeCommand(
           data.buildCommand,
           DEFAULT_BUILD_COMMAND,
-          "buildCommand"
+          "buildCommand",
         ),
         startCommand: normalizeCommand(
           data.startCommand,
           DEFAULT_START_COMMAND,
-          "startCommand"
+          "startCommand",
+        ),
+        environmentVariables: normalizeEnvironmentVariables(
+          data.environmentVariables,
         ),
         port: normalizePort(data.port),
         domain:
           typeof data.domain === "string" && data.domain.trim()
             ? normalizeDomain(data.domain)
-            : defaultProjectDomain(name, baseDomain)
-      }
+            : defaultProjectDomain(name, baseDomain),
+      },
     };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid project"
+      error: error instanceof Error ? error.message : "invalid project",
     };
   }
 }

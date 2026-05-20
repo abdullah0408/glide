@@ -1,6 +1,4 @@
 import { execFile, spawn } from "node:child_process";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { promisify } from "node:util";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
@@ -8,27 +6,128 @@ import type { ProjectRecord } from "./project.types.js";
 
 const execFileAsync = promisify(execFile);
 const maxBuffer = 1024 * 1024 * 20;
+const appMountPath = "/workspace/app";
+const workspaceMountPath = "/workspace";
 
 type LogWriter = (chunk: string) => Promise<void>;
 
+type CommandOptions = {
+  title?: string;
+};
+
 function formatCommand(command: string, args: string[]): string {
   return [command, ...args].join(" ");
+}
+
+function safeDockerName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
+}
+
+function rootDirectoryScript(): string[] {
+  return [
+    `APP_DIR="${appMountPath}"`,
+    `if [ "$ROOT_DIRECTORY" != "." ]; then APP_DIR="$APP_DIR/$ROOT_DIRECTORY"; fi`,
+    `if [ ! -d "$APP_DIR" ]; then echo "Root directory not found: $APP_DIR"; exit 1; fi`,
+  ];
+}
+
+function installGitScript(): string {
+  return [
+    "if command -v apk >/dev/null 2>&1; then",
+    "  apk add --no-cache git",
+    "elif command -v apt-get >/dev/null 2>&1; then",
+    "  apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*",
+    "else",
+    '  echo "No supported package manager found for installing git"',
+    "  exit 1",
+    "fi",
+  ].join("\n");
+}
+
+function installScript(): string[] {
+  return [
+    `INSTALL_DIR="$APP_DIR"`,
+    `if [ -f "$APP_DIR/pnpm-lock.yaml" ] || [ -f "$APP_DIR/yarn.lock" ] || [ -f "$APP_DIR/package-lock.json" ] || [ -f "$APP_DIR/package.json" ]; then`,
+    `  INSTALL_DIR="$APP_DIR"`,
+    `elif [ -f "${appMountPath}/pnpm-lock.yaml" ] || [ -f "${appMountPath}/yarn.lock" ] || [ -f "${appMountPath}/package-lock.json" ] || [ -f "${appMountPath}/package.json" ]; then`,
+    `  INSTALL_DIR="${appMountPath}"`,
+    "fi",
+    `cd "$INSTALL_DIR"`,
+    `echo "Installing dependencies in $INSTALL_DIR"`,
+    "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then yarn install --frozen-lockfile; elif [ -f package-lock.json ]; then npm ci; else npm install; fi",
+  ];
+}
+
+function cloneScript(): string {
+  return [
+    "set -eu",
+    `echo "Preparing ${env.deploymentNodeImage} deployment workspace"`,
+    installGitScript(),
+    `rm -rf "${appMountPath}" "${workspaceMountPath}/commit-sha"`,
+    `git clone --depth 1 "$GIT_REPOSITORY_URL" "${appMountPath}"`,
+    `git -C "${appMountPath}" rev-parse HEAD | tee "${workspaceMountPath}/commit-sha"`,
+  ].join("\n");
+}
+
+function buildScript(): string {
+  return [
+    "set -eu",
+    installGitScript(),
+    "corepack enable",
+    ...rootDirectoryScript(),
+    ...installScript(),
+    `cd "$APP_DIR"`,
+    `echo "Running build command: $BUILD_COMMAND"`,
+    `sh -lc "$BUILD_COMMAND"`,
+    `echo "Build finished"`,
+  ].join("\n");
+}
+
+function runtimeScript(): string {
+  return [
+    "set -eu",
+    "corepack enable",
+    ...rootDirectoryScript(),
+    `cd "$APP_DIR"`,
+    `echo "Starting app on 0.0.0.0:$PORT"`,
+    `exec sh -lc "$START_COMMAND"`,
+  ].join("\n");
+}
+
+function parseEnvironmentVariables(raw: string): string[] {
+  return raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+}
+
+function environmentArgs(entries: string[]): string[] {
+  return entries.flatMap((entry) => ["-e", entry]);
+}
+
+function appEnvironment(project: ProjectRecord, command: string): string[] {
+  return [
+    ...parseEnvironmentVariables(project.environmentVariables),
+    `PORT=${project.port}`,
+    "HOSTNAME=0.0.0.0",
+    "NEXT_TELEMETRY_DISABLED=1",
+    command,
+  ];
 }
 
 async function runStreamingCommand(
   command: string,
   args: string[],
   onLog: LogWriter,
-  cwd?: string
+  options: CommandOptions = {},
 ): Promise<void> {
-  const title = formatCommand(command, args);
-  logger.info("running deployment command", { command, args, cwd });
+  const title = options.title ?? formatCommand(command, args);
+  logger.info("running deployment command", { command, title });
   await onLog(`\n\n$ ${title}\n`);
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
     });
 
     child.stdout.setEncoding("utf8");
@@ -52,123 +151,231 @@ async function runStreamingCommand(
   });
 }
 
-async function readCommand(
-  command: string,
-  args: string[],
-  cwd?: string
-): Promise<string> {
+async function readCommand(command: string, args: string[]): Promise<string> {
   const result = await execFileAsync(command, args, {
-    cwd,
     maxBuffer,
-    timeout: 1000 * 60
+    timeout: 1000 * 60,
   });
 
   return result.stdout.trim();
 }
 
-function dockerfileFor(project: ProjectRecord): string {
-  return [
-    "FROM node:22-alpine AS runner",
-    "WORKDIR /workspace",
-    "RUN corepack enable",
-    "COPY . .",
-    `WORKDIR /workspace/${project.rootDirectory}`,
-    "ARG BUILD_COMMAND",
-    "ARG START_COMMAND",
-    "ENV NODE_ENV=production",
-    "ENV PORT=3000",
-    "ENV HOSTNAME=0.0.0.0",
-    "ENV START_COMMAND=${START_COMMAND}",
-    "RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then yarn install --frozen-lockfile; elif [ -f package-lock.json ]; then npm ci; else npm install; fi",
-    "RUN ${BUILD_COMMAND}",
-    "EXPOSE 3000",
-    "CMD [\"sh\", \"-c\", \"$START_COMMAND\"]",
-    ""
-  ].join("\n");
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function ensureContainerStarted(
+  containerName: string,
+  onLog: LogWriter,
+): Promise<void> {
+  await sleep(1500);
+
+  const running = await readCommand("docker", [
+    "inspect",
+    "-f",
+    "{{.State.Running}}",
+    containerName,
+  ]);
+
+  if (running === "true") {
+    return;
+  }
+
+  const logs = await readCommand("docker", [
+    "logs",
+    "--tail",
+    "120",
+    containerName,
+  ]).catch(() => "");
+
+  if (logs) {
+    await onLog(`\nRuntime container exited during startup:\n${logs}\n`);
+  }
+
+  throw new Error("Runtime container exited during startup");
+}
+
+async function portIsAvailable(hostPort: number): Promise<boolean> {
+  const probeName = `glide-port-probe-${hostPort}-${Date.now()}`;
+  let probeContainer = "";
+
+  try {
+    const result = await execFileAsync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "-d",
+        "--name",
+        probeName,
+        "-p",
+        `${hostPort}:3000`,
+        env.deploymentNodeImage,
+        "sh",
+        "-lc",
+        "sleep 30",
+      ],
+      {
+        maxBuffer,
+        timeout: 1000 * 60,
+      },
+    );
+    probeContainer = result.stdout.trim();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await execFileAsync("docker", ["rm", "-f", probeContainer || probeName], {
+      maxBuffer,
+    }).catch(() => undefined);
+  }
+}
+
+async function findAvailableHostPort(onLog: LogWriter): Promise<number> {
+  const firstPort = Math.max(3001, env.deploymentHostPortStart);
+
+  for (let hostPort = firstPort; hostPort <= 65535; hostPort += 1) {
+    if (await portIsAvailable(hostPort)) {
+      await onLog(`\nSelected localhost port ${hostPort}\n`);
+      return hostPort;
+    }
+  }
+
+  throw new Error(`No available localhost ports found after ${firstPort - 1}`);
 }
 
 export const dockerDeploymentService = {
-  repoPath(projectId: string, deploymentId: string): string {
-    return path.resolve(env.deploymentReposDir, projectId, deploymentId);
-  },
-
-  imageTag(projectId: string, deploymentId: string): string {
-    return `glide-${projectId.toLowerCase()}:${deploymentId.toLowerCase()}`;
+  volumeName(projectId: string, deploymentId: string): string {
+    return `glide-repo-${safeDockerName(projectId)}-${safeDockerName(
+      deploymentId,
+    )}`;
   },
 
   containerName(projectId: string): string {
-    return `glide-app-${projectId.toLowerCase()}`;
+    return `glide-app-${safeDockerName(projectId)}`;
+  },
+
+  builderName(deploymentId: string): string {
+    return `glide-builder-${safeDockerName(deploymentId)}`;
   },
 
   async cloneRepository(
     project: ProjectRecord,
     deploymentId: string,
-    onLog: LogWriter
+    onLog: LogWriter,
   ) {
-    const repoPath = this.repoPath(project.id, deploymentId);
-    await fs.rm(repoPath, { recursive: true, force: true });
-    await fs.mkdir(path.dirname(repoPath), { recursive: true });
-
-    await runStreamingCommand(
-      "git",
-      ["clone", "--depth", "1", project.repositoryUrl, repoPath],
-      onLog
+    const volumeName = this.volumeName(project.id, deploymentId);
+    await onLog(`\nCreating clean deployment volume ${volumeName}\n`);
+    await execFileAsync("docker", ["volume", "rm", "-f", volumeName], {
+      maxBuffer,
+    }).catch(() => undefined);
+    await execFileAsync(
+      "docker",
+      [
+        "volume",
+        "create",
+        "--label",
+        `glide.project-id=${project.id}`,
+        "--label",
+        `glide.deployment-id=${deploymentId}`,
+        volumeName,
+      ],
+      { maxBuffer },
     );
-
-    const commitSha = await readCommand("git", ["rev-parse", "HEAD"], repoPath);
-    await onLog(`\nResolved commit ${commitSha}\n`);
-
-    return {
-      repoPath,
-      commitSha
-    };
-  },
-
-  async buildImage(
-    project: ProjectRecord,
-    deploymentId: string,
-    repoPath: string,
-    onLog: LogWriter
-  ) {
-    const dockerfilePath = path.join(repoPath, ".glide.Dockerfile");
-    const imageTag = this.imageTag(project.id, deploymentId);
-    await fs.writeFile(dockerfilePath, dockerfileFor(project));
-    await onLog(`\nGenerated Dockerfile at ${dockerfilePath}\n`);
 
     await runStreamingCommand(
       "docker",
       [
-        "build",
-        "--progress",
-        "plain",
-        "-f",
-        dockerfilePath,
-        "--build-arg",
-        `BUILD_COMMAND=${project.buildCommand}`,
-        "--build-arg",
-        `START_COMMAND=${project.startCommand}`,
-        "-t",
-        imageTag,
-        repoPath
+        "run",
+        "--rm",
+        "--name",
+        this.builderName(deploymentId),
+        "-v",
+        `${volumeName}:${workspaceMountPath}`,
+        "-e",
+        `GIT_REPOSITORY_URL=${project.repositoryUrl}`,
+        env.deploymentNodeImage,
+        "sh",
+        "-lc",
+        cloneScript(),
       ],
-      onLog
+      onLog,
+      {
+        title: `docker run ${env.deploymentNodeImage} clone ${project.repositoryUrl}`,
+      },
+    );
+
+    const commitSha = await readCommand("docker", [
+      "run",
+      "--rm",
+      "-v",
+      `${volumeName}:${workspaceMountPath}`,
+      env.deploymentNodeImage,
+      "sh",
+      "-lc",
+      `cat "${workspaceMountPath}/commit-sha"`,
+    ]);
+    await onLog(`\nResolved commit ${commitSha}\n`);
+
+    return {
+      volumeName,
+      commitSha,
+    };
+  },
+
+  async buildProject(
+    project: ProjectRecord,
+    deploymentId: string,
+    volumeName: string,
+    onLog: LogWriter,
+  ) {
+    await runStreamingCommand(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--name",
+        this.builderName(deploymentId),
+        "-v",
+        `${volumeName}:${workspaceMountPath}`,
+        "-e",
+        `ROOT_DIRECTORY=${project.rootDirectory}`,
+        ...environmentArgs(
+          appEnvironment(project, `BUILD_COMMAND=${project.buildCommand}`),
+        ),
+        env.deploymentNodeImage,
+        "sh",
+        "-lc",
+        buildScript(),
+      ],
+      onLog,
+      {
+        title: `docker run ${env.deploymentNodeImage} build ${project.buildCommand}`,
+      },
     );
 
     return {
-      imageTag
+      imageTag: env.deploymentNodeImage,
     };
   },
 
   async runContainer(
     project: ProjectRecord,
-    imageTag: string,
-    onLog: LogWriter
+    deploymentId: string,
+    volumeName: string,
+    onLog: LogWriter,
   ) {
     const containerName = this.containerName(project.id);
-    await onLog(`\nRemoving previous container ${containerName} if it exists\n`);
+    await onLog(
+      `\nRemoving previous container ${containerName} if it exists\n`,
+    );
     await execFileAsync("docker", ["rm", "-f", containerName], {
-      maxBuffer
+      maxBuffer,
     }).catch(() => undefined);
+
+    const hostPort = await findAvailableHostPort(onLog);
 
     await runStreamingCommand(
       "docker",
@@ -177,20 +384,62 @@ export const dockerDeploymentService = {
         "-d",
         "--name",
         containerName,
-        "--network",
-        env.deploymentDockerNetwork,
+        "--label",
+        `glide.project-id=${project.id}`,
+        "--label",
+        `glide.deployment-id=${deploymentId}`,
+        "-p",
+        `${hostPort}:${project.port}`,
+        "-v",
+        `${volumeName}:${workspaceMountPath}`,
         "-e",
-        `PORT=${project.port}`,
-        "-e",
-        "HOSTNAME=0.0.0.0",
-        imageTag
+        `ROOT_DIRECTORY=${project.rootDirectory}`,
+        ...environmentArgs(
+          appEnvironment(project, `START_COMMAND=${project.startCommand}`),
+        ),
+        env.deploymentNodeImage,
+        "sh",
+        "-lc",
+        runtimeScript(),
       ],
-      onLog
+      onLog,
+      {
+        title: `docker run -d --name ${containerName} -p ${hostPort}:${project.port} ${env.deploymentNodeImage}`,
+      },
     );
+
+    await ensureContainerStarted(containerName, onLog);
 
     return {
       containerName,
-      upstream: `${containerName}:${project.port}`
+      hostPort,
+      url: `http://localhost:${hostPort}`,
     };
-  }
+  },
+
+  followContainerLogs(containerName: string, onLog: LogWriter): void {
+    const child = spawn(
+      "docker",
+      ["logs", "-f", "--tail", "200", containerName],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+
+    child.stdout.on("data", (chunk: string) => {
+      void onLog(chunk);
+    });
+    child.stderr.on("data", (chunk: string) => {
+      void onLog(chunk);
+    });
+    child.on("error", (error) => {
+      logger.warn("failed to stream runtime container logs", {
+        containerName,
+        error,
+      });
+    });
+  },
 };

@@ -63,13 +63,14 @@ model Domain {
 model Project {
   id String @id @default(cuid())
 
-  name         String
-  repositoryUrl String
-  rootDirectory String @default(".")
-  buildCommand  String @default("npm run build")
-  startCommand  String @default("npm run start")
-  port          Int    @default(3000)
-  domain        String @unique
+  name                 String
+  repositoryUrl        String
+  rootDirectory        String @default(".")
+  buildCommand         String @default("npm run build")
+  startCommand         String @default("npm run start")
+  environmentVariables String @default("")
+  port                 Int    @default(3000)
+  domain               String @unique
 
   deployments Deployment[]
 
@@ -87,6 +88,7 @@ model Deployment {
   commitSha     String?
   imageTag      String?
   containerName String?
+  hostPort      Int?
   logs          String @default("")
   error         String?
 

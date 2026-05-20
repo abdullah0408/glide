@@ -1,26 +1,30 @@
 import type {
   Deployment,
   Project,
-  ProjectDeploymentSummary
+  ProjectDeploymentSummary,
 } from "@glide/shared";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
-import { caddyService } from "../domain/caddy.service.js";
 import { dockerDeploymentService } from "./docker-deployment.service.js";
 import { projectRepository } from "./project.repository.js";
 import type {
   CreateProjectInput,
   DeploymentRecord,
-  ProjectRecord
+  ProjectRecord,
 } from "./project.types.js";
 
-function publicUrl(domain: string): string {
-  const port = env.deploymentPublicPort === 80 ? "" : `:${env.deploymentPublicPort}`;
+function caddyUrl(domain: string): string {
+  const port =
+    env.deploymentPublicPort === 80 ? "" : `:${env.deploymentPublicPort}`;
   return `http://${domain}${port}`;
 }
 
+function localhostUrl(hostPort: number | null): string | null {
+  return hostPort ? `http://localhost:${hostPort}` : null;
+}
+
 function toDeploymentSummary(
-  deployment: DeploymentRecord | null
+  deployment: DeploymentRecord | null,
 ): ProjectDeploymentSummary | null {
   if (!deployment) {
     return null;
@@ -32,10 +36,12 @@ function toDeploymentSummary(
     commitSha: deployment.commitSha,
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
+    hostPort: deployment.hostPort,
+    url: localhostUrl(deployment.hostPort),
     error: deployment.error,
     createdAt: deployment.createdAt.toISOString(),
     updatedAt: deployment.updatedAt.toISOString(),
-    finishedAt: deployment.finishedAt?.toISOString() ?? null
+    finishedAt: deployment.finishedAt?.toISOString() ?? null,
   };
 }
 
@@ -47,18 +53,22 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     commitSha: deployment.commitSha,
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
+    hostPort: deployment.hostPort,
+    url: localhostUrl(deployment.hostPort),
     logs: deployment.logs,
     error: deployment.error,
     createdAt: deployment.createdAt.toISOString(),
     updatedAt: deployment.updatedAt.toISOString(),
-    finishedAt: deployment.finishedAt?.toISOString() ?? null
+    finishedAt: deployment.finishedAt?.toISOString() ?? null,
   };
 }
 
 function toProjectResponse(
   project: ProjectRecord,
-  latestDeployment: DeploymentRecord | null
+  latestDeployment: DeploymentRecord | null,
 ): Project {
+  const activeUrl = localhostUrl(latestDeployment?.hostPort ?? null);
+
   return {
     id: project.id,
     name: project.name,
@@ -66,31 +76,32 @@ function toProjectResponse(
     rootDirectory: project.rootDirectory,
     buildCommand: project.buildCommand,
     startCommand: project.startCommand,
+    environmentVariables: project.environmentVariables,
     port: project.port,
-    domain: project.domain,
-    url: publicUrl(project.domain),
+    domain: activeUrl ? activeUrl.replace(/^https?:\/\//, "") : project.domain,
+    url: activeUrl ?? caddyUrl(project.domain),
     latestDeployment: toDeploymentSummary(latestDeployment),
     createdAt: project.createdAt.toISOString(),
-    updatedAt: project.updatedAt.toISOString()
+    updatedAt: project.updatedAt.toISOString(),
   };
 }
 
 async function failDeployment(
   deploymentId: string,
-  error: unknown
+  error: unknown,
 ): Promise<void> {
   const message =
     error instanceof Error ? error.message : "Unknown deployment failure";
 
   logger.error("deployment failed", {
     deploymentId,
-    error
+    error,
   });
 
   await projectRepository.updateDeployment(deploymentId, {
     status: "failed",
     error: message,
-    finishedAt: new Date()
+    finishedAt: new Date(),
   });
 }
 
@@ -112,16 +123,17 @@ export const projectService = {
   async getProjects(): Promise<Project[]> {
     const [projects, latestDeployments] = await Promise.all([
       projectRepository.findProjects(),
-      projectRepository.findLatestDeployments()
+      projectRepository.findLatestDeployments(),
     ]);
 
     return projects.map((project) =>
-      toProjectResponse(project, latestDeployments.get(project.id) ?? null)
+      toProjectResponse(project, latestDeployments.get(project.id) ?? null),
     );
   },
 
   async getDeployments(projectId: string): Promise<Deployment[]> {
-    const deployments = await projectRepository.findDeploymentsByProject(projectId);
+    const deployments =
+      await projectRepository.findDeploymentsByProject(projectId);
     return deployments.map(toDeploymentResponse);
   },
 
@@ -145,71 +157,71 @@ export const projectService = {
 
   startDeployment(project: ProjectRecord, deployment: DeploymentRecord): void {
     void this.runDeployment(project, deployment).catch((error) =>
-      failDeployment(deployment.id, error)
+      failDeployment(deployment.id, error),
     );
   },
 
   async runDeployment(
     project: ProjectRecord,
-    deployment: DeploymentRecord
+    deployment: DeploymentRecord,
   ): Promise<void> {
     const writeLog = (chunk: string) =>
       projectRepository.appendDeploymentLogs(deployment.id, chunk);
 
-    await projectRepository.updateDeployment(deployment.id, {
-      status: "cloning"
-    });
-
-    const clone = await dockerDeploymentService.cloneRepository(
-      project,
-      deployment.id,
-      writeLog
-    );
-
-    await projectRepository.updateDeployment(deployment.id, {
-      commitSha: clone.commitSha,
-      status: "building"
-    });
-
     try {
-      const build = await dockerDeploymentService.buildImage(
+      await projectRepository.updateDeployment(deployment.id, {
+        status: "cloning",
+      });
+
+      const clone = await dockerDeploymentService.cloneRepository(
         project,
         deployment.id,
-        clone.repoPath,
-        writeLog
+        writeLog,
+      );
+
+      await projectRepository.updateDeployment(deployment.id, {
+        commitSha: clone.commitSha,
+        status: "building",
+      });
+
+      const build = await dockerDeploymentService.buildProject(
+        project,
+        deployment.id,
+        clone.volumeName,
+        writeLog,
       );
 
       await projectRepository.updateDeployment(deployment.id, {
         imageTag: build.imageTag,
-        status: "deploying"
+        status: "deploying",
       });
 
       const container = await dockerDeploymentService.runContainer(
         project,
-        build.imageTag,
-        writeLog
+        deployment.id,
+        clone.volumeName,
+        writeLog,
       );
-
-      await writeLog(
-        `\nUpdating Caddy route ${project.domain} -> ${container.upstream}\n`
-      );
-
-      await caddyService.applyReverseProxy(project.domain, container.upstream);
 
       await projectRepository.updateDeployment(deployment.id, {
         containerName: container.containerName,
+        hostPort: container.hostPort,
         status: "running",
         error: null,
-        finishedAt: new Date()
+        finishedAt: new Date(),
       });
-      await writeLog("\nDeployment is running\n");
+      await writeLog(`\nDeployment is running at ${container.url}\n`);
+      dockerDeploymentService.followContainerLogs(
+        container.containerName,
+        writeLog,
+      );
     } catch (error) {
       await writeLog(
         `\nDeployment failed: ${
           error instanceof Error ? error.message : "Unknown deployment failure"
-        }\n`
+        }\n`,
       );
       await failDeployment(deployment.id, error);
     }
-  }
+  },
 };

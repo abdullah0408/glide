@@ -83,11 +83,17 @@ export async function ensureDatabaseSchema(): Promise<void> {
       "rootDirectory" text NOT NULL DEFAULT '.',
       "buildCommand" text NOT NULL DEFAULT 'npm run build',
       "startCommand" text NOT NULL DEFAULT 'npm run start',
+      "environmentVariables" text NOT NULL DEFAULT '',
       port integer NOT NULL DEFAULT 3000,
       domain text NOT NULL UNIQUE,
       "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
     );
+  `);
+
+  await query(`
+    ALTER TABLE "Project"
+      ADD COLUMN IF NOT EXISTS "environmentVariables" text NOT NULL DEFAULT '';
   `);
 
   await query(`
@@ -98,11 +104,17 @@ export async function ensureDatabaseSchema(): Promise<void> {
       "commitSha" text,
       "imageTag" text,
       "containerName" text,
+      "hostPort" integer,
       logs text NOT NULL DEFAULT '',
       error text,
       "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "finishedAt" timestamp(3)
     );
+  `);
+
+  await query(`
+    ALTER TABLE "Deployment"
+      ADD COLUMN IF NOT EXISTS "hostPort" integer;
   `);
 }
