@@ -2,6 +2,10 @@
 
 Glide is a self-hosted deployment platform focused on simple, fast deployments from GitHub repositories.
 
+## Documentation
+
+Read the detailed project guide at [docs/PROJECT.md](docs/PROJECT.md). It covers architecture, APIs, database models, deployment/domain flows, environment variables, Docker setup, and the coding conventions used by the current code.
+
 ## Workspace
 
 ```txt

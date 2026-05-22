@@ -1,0 +1,834 @@
+# Glide Project Documentation
+
+Glide is a self-hosted deployment platform for deploying GitHub repositories into Docker containers. The current product is focused on a small deployment dashboard, an Express API, PostgreSQL persistence, Docker-based build/runtime execution, and Caddy-backed custom domain/SSL checks.
+
+This document describes the project as it exists in the codebase today. It is intended to be the first place to look before opening source files.
+
+## 1. High-Level Architecture
+
+Glide is a pnpm workspace with these main parts:
+
+| Path | Purpose |
+| --- | --- |
+| `apps/web` | React/Vite dashboard for creating projects, triggering deployments, viewing deployment logs, and seeing domain SSL state. |
+| `apps/api` | Express API. Owns HTTP routes, validation, database access, deployment orchestration, DNS checks, and Caddy config updates. |
+| `apps/worker` | Placeholder background worker. Currently only logs a heartbeat; deployment and domain workers still run inside the API process. |
+| `packages/shared` | Shared TypeScript types and logger used by API, web, and worker. |
+| `packages/config` | Shared TypeScript config files. |
+| `prisma` | Prisma schema that mirrors the database shape. Runtime database access currently uses `pg` and handwritten SQL, not Prisma Client. |
+| `infra/docker` | Dockerfiles for API, web, worker, and JavaScript runtime images. |
+| `infra/gateway` | Caddy gateway config. Generated site configs are imported from `infra/gateway/generated`. |
+| `storage` | Runtime directories for repos, builds, logs, certs, and app volumes. |
+| `scripts` | Linux bootstrap script for Docker and Compose setup. |
+
+The local Docker Compose stack runs PostgreSQL, Caddy, API, worker, and web.
+
+## 2. Runtime Services
+
+### Web
+
+Package: `@glide/web`
+
+The dashboard is a single React app in `apps/web/src/app.tsx`. It talks to the API using:
+
+```ts
+const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
+```
+
+It polls projects, domains, and deployment logs every second. The current UI supports:
+
+- Creating a project from a GitHub repository URL.
+- Setting project name, root directory, build command, start command, environment variables, and container port.
+- Viewing counts for projects, running deployments, live deployments, and failed deployments.
+- Viewing latest deployment status and logs.
+- Triggering redeployments.
+- Viewing custom domain and SSL check status.
+
+The web app does not currently expose a form for creating domains, but the API supports domain creation.
+
+### API
+
+Package: `@glide/api`
+
+The API is an Express server created in `apps/api/src/app.ts` and started from `apps/api/src/index.ts`.
+
+Startup flow:
+
+1. Load env from `apps/api/.env` if present, otherwise root `.env`.
+2. Ensure required PostgreSQL enums/tables exist through `ensureDatabaseSchema()`.
+3. Start Express on `API_HOST` and `API_PORT`.
+
+Global middleware order:
+
+1. CORS middleware.
+2. `OPTIONS *` handler.
+3. JSON body parser.
+4. Request logger.
+5. `/api` routes.
+6. Not-found middleware.
+7. Error middleware.
+
+Successful responses use this shape:
+
+```json
+{
+  "success": true,
+  "data": {}
+}
+```
+
+Errors use this shape:
+
+```json
+{
+  "error": "Message"
+}
+```
+
+### Worker
+
+Package: `@glide/worker`
+
+The worker currently logs a deployment queue heartbeat on an interval:
+
+```txt
+WORKER_INTERVAL_MS default: 10000
+```
+
+Important current-state note: files named `domain-provisioning.worker.ts` and `ssl-monitor.worker.ts` live inside the API module and have TODO comments saying they should move to the worker. Deployments also run in the API process today.
+
+### Caddy
+
+Caddy imports generated configs:
+
+```caddyfile
+{
+	email {$ADMIN_EMAIL:admin@example.com}
+}
+
+import /etc/caddy/sites/*.caddy
+```
+
+The API writes generated site files via `caddyService`, validates the full Caddy config, and reloads Caddy using:
+
+```txt
+docker exec <CADDY_CONTAINER_NAME> caddy validate --config <CADDY_CONFIG_PATH>
+docker exec <CADDY_CONTAINER_NAME> caddy reload --config <CADDY_CONFIG_PATH>
+```
+
+For domain SSL activation checks, the generated config currently responds with `"SSL Active"`. Reverse proxy config support exists in code but is not currently called by the project deployment flow.
+
+## 3. Database Model
+
+The Prisma schema is in `prisma/schema.prisma`. The runtime tables are also created manually in `apps/api/src/database/schema.ts`.
+
+### User
+
+Fields:
+
+- `id`: string primary key.
+- `name`: required string.
+- `email`: unique required string.
+- `password`: required string.
+- `avatar`: optional string.
+- `role`: string, defaults to `user`.
+- `createdAt`, `updatedAt`: timestamps.
+
+Behavior:
+
+- The first created user becomes `admin`.
+- Later users become `user`.
+- Passwords are stored as provided by the API. There is no hashing in the current code.
+- Returned user records omit the password.
+
+### Domain
+
+Fields:
+
+- `id`: string primary key.
+- `domain`: unique hostname.
+- `status`: `pending`, `validating_dns`, `generating_ssl`, `active`, `failed`, `domain_not_found`.
+- `sslStatus`: `pending`, `requesting`, `active`, `failed`.
+- `dnsResolved`: boolean.
+- `httpsReachable`: boolean.
+- `lastError`: optional string.
+- `createdAt`, `updatedAt`: timestamps.
+
+Domain provisioning status flow:
+
+```txt
+pending
+  -> validating_dns
+  -> domain_not_found
+
+pending
+  -> validating_dns
+  -> generating_ssl
+  -> active
+
+pending
+  -> validating_dns
+  -> generating_ssl
+  -> failed
+```
+
+### Project
+
+Fields:
+
+- `id`: string primary key.
+- `name`: project display name.
+- `repositoryUrl`: GitHub repository URL.
+- `rootDirectory`: relative path inside repo, default `"."`.
+- `buildCommand`: default `"npm run build"`.
+- `startCommand`: default `"npm run start"`.
+- `environmentVariables`: newline-separated `KEY=value` entries.
+- `port`: container port, default `3000`.
+- `domain`: unique domain. If omitted, generated from project name and `DEPLOYMENT_BASE_DOMAIN`.
+- `deployments`: relation to deployments.
+- `createdAt`, `updatedAt`: timestamps.
+
+### Deployment
+
+Fields:
+
+- `id`: string primary key.
+- `projectId`: project foreign key, cascade delete.
+- `status`: `queued`, `cloning`, `building`, `deploying`, `running`, `failed`, `stopped`.
+- `commitSha`: resolved Git commit.
+- `imageTag`: currently the runtime Node image, for example `node:22-alpine`.
+- `containerName`: Docker container name.
+- `hostPort`: selected localhost port.
+- `logs`: accumulated deployment/runtime logs.
+- `error`: optional failure message.
+- `createdAt`, `updatedAt`, `finishedAt`: timestamps.
+
+Deployment status flow:
+
+```txt
+queued -> cloning -> building -> deploying -> running
+queued -> cloning/building/deploying -> failed
+```
+
+## 4. API Reference
+
+Base URL locally:
+
+```txt
+http://localhost:3001/api
+```
+
+### Health
+
+#### `GET /api`
+
+Returns API health.
+
+Response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "service": "api",
+    "status": "ok"
+  }
+}
+```
+
+#### `GET /api/health`
+
+Same health controller as `GET /api`.
+
+### Users
+
+#### `POST /api/users`
+
+Creates a user.
+
+Request body:
+
+```json
+{
+  "name": "Ada Lovelace",
+  "email": "ada@example.com",
+  "password": "plain-text-password",
+  "avatar": "https://example.com/avatar.png"
+}
+```
+
+Validation:
+
+- `name` is required and trimmed.
+- `email` is required, lowercased, trimmed, and must contain `@`.
+- `password` is required.
+- `avatar` is optional and trimmed.
+
+Responses:
+
+- `201`: user created.
+- `400`: validation error.
+- `409`: email already exists.
+
+Example success:
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "cm...",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "avatar": null,
+    "role": "admin",
+    "createdAt": "2026-05-23T10:00:00.000Z",
+    "updatedAt": "2026-05-23T10:00:00.000Z"
+  }
+}
+```
+
+#### `GET /api/users`
+
+Returns all users ordered newest first.
+
+#### `GET /api/users/:id`
+
+Returns one user by id.
+
+Responses:
+
+- `200`: user found.
+- `400`: missing id.
+- `404`: user not found.
+
+### Projects
+
+#### `POST /api/projects`
+
+Creates a project and immediately starts an initial deployment.
+
+Request body:
+
+```json
+{
+  "name": "next-app",
+  "repositoryUrl": "https://github.com/acme/next-app",
+  "rootDirectory": ".",
+  "buildCommand": "npm run build",
+  "startCommand": "npm run start",
+  "environmentVariables": "NEXT_PUBLIC_API_URL=https://example.com\nNODE_ENV=production",
+  "port": 3000,
+  "domain": "next-app.example.com"
+}
+```
+
+Required:
+
+- `name`
+- `repositoryUrl`
+
+Optional defaults:
+
+- `rootDirectory`: `"."`
+- `buildCommand`: `"npm run build"`
+- `startCommand`: `"npm run start"`
+- `environmentVariables`: `""`
+- `port`: `3000`
+- `domain`: generated as `<slugified-name>.<DEPLOYMENT_BASE_DOMAIN>`
+
+Validation:
+
+- `repositoryUrl` must be a GitHub HTTPS URL or GitHub SSH URL:
+  - `https://github.com/owner/repo`
+  - `https://github.com/owner/repo.git`
+  - `git@github.com:owner/repo`
+  - `git@github.com:owner/repo.git`
+- `rootDirectory` must be a safe relative path. It cannot contain `..`, backslashes, or unsafe characters.
+- `port` must be an integer from `1` to `65535`.
+- `environmentVariables` must be newline-separated `KEY=value` lines. Blank lines and comments starting with `#` are ignored.
+- Environment variable keys must match `[A-Za-z_][A-Za-z0-9_]*`.
+- `domain` must be a hostname with no protocol, path, query string, or hash.
+
+Responses:
+
+- `201`: project created and deployment queued/started.
+- `400`: validation error.
+- `409`: project domain already exists.
+
+Project response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "project_...",
+    "name": "next-app",
+    "repositoryUrl": "https://github.com/acme/next-app",
+    "rootDirectory": ".",
+    "buildCommand": "npm run build",
+    "startCommand": "npm run start",
+    "environmentVariables": "",
+    "port": 3000,
+    "domain": "next-app.localhost",
+    "url": "http://next-app.localhost:8081",
+    "latestDeployment": {
+      "id": "deployment_...",
+      "status": "queued",
+      "commitSha": null,
+      "imageTag": null,
+      "containerName": null,
+      "hostPort": null,
+      "url": null,
+      "error": null,
+      "createdAt": "2026-05-23T10:00:00.000Z",
+      "updatedAt": "2026-05-23T10:00:00.000Z",
+      "finishedAt": null
+    },
+    "createdAt": "2026-05-23T10:00:00.000Z",
+    "updatedAt": "2026-05-23T10:00:00.000Z"
+  }
+}
+```
+
+Important current behavior:
+
+- Before a deployment has a host port, `url` points to the Caddy domain URL.
+- After a deployment has a host port, `url` becomes `http://localhost:<hostPort>`.
+- In that same case, the returned `domain` field is replaced with `localhost:<hostPort>` rather than the stored project domain.
+
+#### `GET /api/projects`
+
+Returns all projects ordered newest first. Each project includes its latest deployment summary.
+
+#### `POST /api/projects/:id/deployments`
+
+Creates a new deployment for the project and starts it asynchronously.
+
+Responses:
+
+- `201`: deployment created.
+- `400`: missing project id.
+- `404`: project not found.
+
+#### `GET /api/projects/:id/deployments`
+
+Returns all deployments for a project ordered newest first.
+
+Current behavior:
+
+- This endpoint does not check whether the project exists. If the id has no deployments, it returns an empty array.
+
+#### `GET /api/projects/:id/deployments/:deploymentId`
+
+Returns a deployment by deployment id.
+
+Responses:
+
+- `200`: deployment found.
+- `400`: missing deployment id.
+- `404`: deployment not found.
+
+Current behavior:
+
+- The lookup uses only `deploymentId`; it does not verify that the deployment belongs to `:id`.
+
+Deployment response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "deployment_...",
+    "projectId": "project_...",
+    "status": "running",
+    "commitSha": "abc123",
+    "imageTag": "node:22-alpine",
+    "containerName": "glide-app-project_...",
+    "hostPort": 3002,
+    "url": "http://localhost:3002",
+    "logs": "...",
+    "error": null,
+    "createdAt": "2026-05-23T10:00:00.000Z",
+    "updatedAt": "2026-05-23T10:01:00.000Z",
+    "finishedAt": "2026-05-23T10:01:00.000Z"
+  }
+}
+```
+
+### Domains
+
+#### `POST /api/domains`
+
+Creates a custom domain record and starts DNS/SSL provisioning.
+
+Request body:
+
+```json
+{
+  "domain": "app.example.com"
+}
+```
+
+Validation:
+
+- Domain is required.
+- Domain is lowercased and converted to ASCII using `domainToASCII`.
+- Protocols such as `https://` are rejected.
+- Paths, query strings, hashes, and backslashes are rejected.
+- Trailing dot is removed.
+- Final value must be a valid hostname.
+
+Responses:
+
+- `201`: domain created.
+- `400`: validation error.
+- `409`: domain already exists.
+
+#### `GET /api/domains`
+
+Returns all domain records ordered newest first.
+
+#### `GET /api/domains/:id/status`
+
+Returns one domain status record.
+
+Responses:
+
+- `200`: domain found.
+- `400`: missing id.
+- `404`: domain not found.
+
+#### `POST /api/domains/:id/retry`
+
+Resets a domain to pending state and starts provisioning again.
+
+Reset behavior:
+
+- `status`: `pending`
+- `sslStatus`: `pending`
+- `dnsResolved`: `false`
+- `httpsReachable`: `false`
+- `lastError`: `null`
+
+Responses:
+
+- `200`: reset and retry started.
+- `400`: missing id.
+- `404`: domain not found.
+
+## 5. Deployment System
+
+Deployment orchestration is in `apps/api/src/modules/project/project.service.ts` and `docker-deployment.service.ts`.
+
+When a project is created or redeployed:
+
+1. A `Deployment` row is created with status `queued`.
+2. `startDeployment()` launches `runDeployment()` in the background using `void ...catch(...)`.
+3. Status changes to `cloning`.
+4. A clean Docker volume is created for the deployment.
+5. A temporary Node container clones the GitHub repo into `/workspace/app`.
+6. The commit SHA is written to `/workspace/commit-sha`.
+7. Status changes to `building`.
+8. A temporary Node container installs dependencies and runs the build command.
+9. Status changes to `deploying`.
+10. Any old runtime container for the project is removed.
+11. Glide finds an available localhost port starting at `DEPLOYMENT_HOST_PORT_START`, but never below `3001`.
+12. A runtime Node container starts with the project volume mounted.
+13. Glide checks whether the container is still running after startup.
+14. Status changes to `running`, `hostPort`, `containerName`, and `finishedAt` are saved.
+15. Docker logs are followed and appended to the deployment row.
+
+The deployment uses one configured Node image for clone, build, and run:
+
+```txt
+DEPLOYMENT_NODE_IMAGE default: node:22-alpine
+```
+
+Dependency installation logic:
+
+- If the root directory has a lockfile/package file, install there.
+- Otherwise, if repo root has a lockfile/package file, install at repo root.
+- `pnpm-lock.yaml` -> `pnpm install --frozen-lockfile`
+- `yarn.lock` -> `yarn install --frozen-lockfile`
+- `package-lock.json` -> `npm ci`
+- Otherwise -> `npm install`
+
+Runtime environment passed to deployment containers:
+
+- User-provided environment variables.
+- `PORT=<project.port>`
+- `HOSTNAME=0.0.0.0`
+- `NEXT_TELEMETRY_DISABLED=1`
+- `BUILD_COMMAND=<project.buildCommand>` during build.
+- `START_COMMAND=<project.startCommand>` during runtime.
+
+Docker naming:
+
+- Deployment volume: `glide-repo-<projectId>-<deploymentId>`
+- Runtime container: `glide-app-<projectId>`
+- Builder container: `glide-builder-<deploymentId>`
+
+Current limitations:
+
+- Deployment containers are exposed by localhost host ports.
+- Project deployments do not currently call `caddyService.applyReverseProxy()`, so Caddy reverse proxying to deployed apps exists as a helper but is not wired into the deployment flow.
+- Deployments run inside the API process, so API restarts interrupt background orchestration/log streaming.
+- There is no queue, concurrency limit, cancellation endpoint, or cleanup job for old Docker volumes.
+
+## 6. Domain and SSL System
+
+Domain provisioning is in `apps/api/src/modules/domain`.
+
+When a domain is created or retried:
+
+1. The domain record is set to DNS validation state.
+2. `dnsService.verifyDomain()` resolves A records and CNAME records.
+3. The expected IP comes from `SERVER_PUBLIC_IP` if set; otherwise `PUBLIC_IP_LOOKUP_URL` is used.
+4. The domain is verified only when its A records include the expected IP.
+5. If DNS fails, status becomes `domain_not_found` and `lastError` says the A record must point to the expected IP.
+6. If DNS passes, Caddy config is generated for the domain.
+7. Caddy config is validated and reloaded.
+8. `sslMonitorWorker.waitForSsl()` repeatedly requests `https://<domain>/`.
+9. If HTTPS responds with a status below 500, the domain becomes `active`.
+10. If the max attempts are exhausted, the domain becomes `failed`.
+
+SSL check settings:
+
+- `SSL_POLL_INTERVAL_MS`, default `5000`.
+- `SSL_MAX_ATTEMPTS`, default `24`.
+- `DNS_TIMEOUT_MS`, default `5000`.
+
+Current domain generated config:
+
+```caddyfile
+example.com {
+	respond "SSL Active"
+}
+```
+
+Reverse proxy config helper:
+
+```caddyfile
+example.com {
+	reverse_proxy <upstream>
+}
+```
+
+## 7. Environment Variables
+
+The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.env`.
+
+| Variable | Default | Used by | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | none | API, worker, Compose | PostgreSQL connection string. Required for API database access. |
+| `API_HOST` | `0.0.0.0` | API | Express bind host. |
+| `API_PORT` | `3001` | API | Express port. |
+| `ADMIN_EMAIL` | `admin@example.com` | Caddy | Email for Caddy ACME config. |
+| `CADDY_HTTP_PORT` | `8081` in Compose | Compose | Host HTTP port mapped to Caddy port 80. |
+| `CADDY_HTTPS_PORT` | `8443` in Compose | Compose | Host HTTPS port mapped to Caddy port 443. |
+| `SERVER_PUBLIC_IP` | empty | API domain checks | Expected public IP. If empty, API fetches it. |
+| `PUBLIC_IP_LOOKUP_URL` | `https://api.ipify.org` | API domain checks | URL used to discover public IP. |
+| `CADDY_SITES_DIR` | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API | Directory where generated `.caddy` files are written. |
+| `CADDY_CONTAINER_NAME` | `glide-caddy` | API | Container name used for `docker exec` reloads. |
+| `CADDY_CONFIG_PATH` | `/etc/caddy/Caddyfile` | API | Caddy config path inside Caddy container. |
+| `DEPLOYMENT_REPOS_DIR` | `storage/repos` | API | Configured but not central to current Docker volume deployment flow. |
+| `DEPLOYMENT_DOCKER_NETWORK` | `glide_default` | API | Configured but not currently used by deployment service. |
+| `DEPLOYMENT_NODE_IMAGE` | `node:22-alpine` | API | Docker image used to clone, build, and run apps. |
+| `DEPLOYMENT_HOST_PORT_START` | `3001` | API | First host port to try for deployed apps. |
+| `DEPLOYMENT_BASE_DOMAIN` | `localhost` | API | Base domain used when project domain is omitted. |
+| `DEPLOYMENT_PUBLIC_PORT` | `80` locally, `8081` in Compose | API | Port appended to Caddy project URLs when not 80. |
+| `SSL_POLL_INTERVAL_MS` | `5000` | API | Delay between HTTPS checks. |
+| `SSL_MAX_ATTEMPTS` | `24` | API | Max HTTPS checks before SSL failure. |
+| `DNS_TIMEOUT_MS` | `5000` | API | DNS lookup timeout. |
+| `VITE_API_URL` | `http://localhost:3001` | Web | API URL compiled into the web app. |
+| `WORKER_INTERVAL_MS` | `10000` | Worker | Heartbeat interval. |
+| `LOG_LEVEL` | `info` | Shared logger | Use `debug` for debug logging. |
+| `NODE_ENV` | none | Shared logger, runtime | Production logger defaults to JSON. |
+
+## 8. Commands
+
+Root commands:
+
+```bash
+pnpm install
+pnpm dev
+pnpm build
+pnpm typecheck
+pnpm lint
+```
+
+App-specific commands:
+
+```bash
+pnpm --filter @glide/web dev
+pnpm --filter @glide/api dev
+pnpm --filter @glide/worker dev
+pnpm --filter @glide/shared build
+```
+
+Docker Compose:
+
+```bash
+docker compose up --build
+docker compose ps
+docker compose logs -f
+docker compose down
+```
+
+Linux setup:
+
+```bash
+scripts/setup-linux.sh
+scripts/setup-linux.sh --no-start
+scripts/setup-linux.sh --no-docker-install
+```
+
+## 9. Docker Compose Stack
+
+Compose services:
+
+- `postgres`: PostgreSQL 17 Alpine, database/user/password all `glide`.
+- `caddy`: Caddy 2.8 Alpine, container name `glide-caddy`, imports generated site configs.
+- `api`: builds from `infra/docker/api.Dockerfile`, mounts Docker socket and storage dirs, depends on PostgreSQL and Caddy.
+- `worker`: builds from `infra/docker/worker.Dockerfile`, depends on PostgreSQL.
+- `web`: builds static Vite output and serves it with Nginx on host port `5173`.
+
+Default local URLs:
+
+- Web: `http://localhost:5173`
+- API: `http://localhost:3001`
+- Caddy HTTP: `http://localhost:8081`
+- Caddy HTTPS: `https://localhost:8443`
+
+## 10. Coding System and Conventions
+
+These are the conventions used by the current code.
+
+### Language and Module Style
+
+- TypeScript everywhere.
+- ESM modules: package files use `"type": "module"`.
+- Runtime imports include `.js` extensions in TypeScript source, for example `import { routes } from "./routes/index.js";`.
+- Shared package exports types and helpers from `packages/shared/src/index.ts`.
+- Prefer explicit type aliases near the feature that owns them.
+
+### API Module Pattern
+
+Each API feature is organized as a module:
+
+```txt
+module/
+  module.routes.ts
+  module.controller.ts
+  module.service.ts
+  module.repository.ts
+  module.validation.ts
+  module.types.ts
+```
+
+Responsibilities:
+
+- `routes`: Express route declarations only.
+- `controller`: HTTP parameter/body handling, response status codes, and calling validation/service functions.
+- `validation`: normalize and validate unknown request input.
+- `service`: business logic, orchestration, async work, and response mapping.
+- `repository`: direct SQL and database row operations.
+- `types`: module-specific record/input/patch types.
+
+### Response Mapping
+
+Database records store `Date` objects. API responses convert dates to ISO strings in service-layer mapper functions.
+
+Examples:
+
+- `toDomainResponse()`
+- `toProjectResponse()`
+- `toDeploymentResponse()`
+- `toDeploymentSummary()`
+
+### Database Access
+
+- The API uses `pg.Pool` directly.
+- `query<T>()` wraps `pool.query<T>()` and returns rows only.
+- Repositories use parameterized SQL with `$1`, `$2`, etc.
+- SQL identifiers match Prisma table names with quoted PascalCase tables: `"User"`, `"Domain"`, `"Project"`, `"Deployment"`.
+- Startup schema creation is idempotent through `CREATE TYPE ... EXCEPTION WHEN duplicate_object` and `CREATE TABLE IF NOT EXISTS`.
+
+### Validation Style
+
+Validation functions accept `unknown` and return discriminated results:
+
+```ts
+type ValidationResult =
+  | { success: true; data: Input }
+  | { success: false; error: string };
+```
+
+Controllers send `400` responses for validation failures and return early.
+
+### Error Handling
+
+- Controllers use `try/catch` and call `next(error)`.
+- The global error middleware logs the error and returns `500`.
+- Expected business errors are returned directly from controllers:
+  - `400` for missing/invalid input.
+  - `404` for missing records.
+  - `409` for uniqueness conflicts.
+- Background deployment/domain failures are stored in the relevant database row and logged.
+
+### Logging
+
+The shared logger supports `debug`, `info`, `warn`, and `error`.
+
+Default behavior:
+
+- `LOG_LEVEL=debug` enables debug logs; otherwise minimum level is info.
+- `NODE_ENV=production` logs JSON.
+- Non-production logs pretty console output.
+- `Error` objects are normalized with name, message, and stack.
+
+### Frontend Style
+
+- React state lives inside `App`.
+- Data loading is done with `fetch`.
+- API payloads are typed locally as `ApiSuccess<T>` and `ApiError`.
+- The app polls every second instead of using WebSockets or server-sent events.
+- CSS is plain CSS in `apps/web/src/styles.css`.
+- Shared API-facing types come from `@glide/shared`.
+
+### Formatting and Build
+
+- TypeScript config is shared from `packages/config`.
+- There is no ESLint setup in the current repo. `lint` scripts currently run `tsc --noEmit`.
+- Root `build`, `typecheck`, and `lint` run recursively across workspaces.
+
+## 11. Important Current Gaps
+
+These are not criticisms; they are useful facts for future work.
+
+- No authentication/session system protects the API.
+- User passwords are not hashed.
+- Domain creation exists in the API but not in the web form.
+- Worker app is not yet connected to deployment/domain queues.
+- Project deployments do not update Caddy reverse proxy configs.
+- `DEPLOYMENT_DOCKER_NETWORK` and `DEPLOYMENT_REPOS_DIR` are configured but mostly unused by the current deployment path.
+- No automated tests are present.
+- No migration workflow is wired into runtime; startup creates/patches tables manually.
+- Deployment log polling is database-backed and happens every second from the web app.
+- Deployment lookup by `deploymentId` does not verify ownership by `projectId`.
+
+## 12. Where to Change Things
+
+Use this map when adding features:
+
+| Task | Start here |
+| --- | --- |
+| Add an API endpoint | Add route/controller/service/repository code inside the owning module in `apps/api/src/modules`. |
+| Add a project field | Update Prisma schema, startup schema SQL, project types, validation, repository SQL, service mappers, shared types, and web UI if visible. |
+| Add a deployment status | Update `packages/shared`, Prisma enum, startup SQL enum, backend flow, and frontend labels/styles. |
+| Change deployment behavior | `apps/api/src/modules/project/docker-deployment.service.ts` and `project.service.ts`. |
+| Change domain provisioning | `apps/api/src/modules/domain/domain-provisioning.worker.ts`, `dns.service.ts`, `ssl-monitor.worker.ts`, and `caddy.service.ts`. |
+| Change dashboard behavior | `apps/web/src/app.tsx` and `apps/web/src/styles.css`. |
+| Change logging | `packages/shared/src/logger.ts` and API logger config. |
+| Change container setup | `docker-compose.yml` and files in `infra/docker`. |
+
