@@ -375,6 +375,8 @@ Responses:
 
 ### Projects
 
+All project endpoints require a valid authenticated session cookie. Unsafe methods also reject untrusted browser origins.
+
 #### `POST /api/projects`
 
 Creates a project and immediately starts an initial deployment.
@@ -425,6 +427,8 @@ Responses:
 
 - `201`: project created and deployment queued/started.
 - `400`: validation error.
+- `401`: missing or invalid session.
+- `403`: untrusted request origin.
 - `409`: project domain already exists.
 
 Project response:
@@ -529,6 +533,8 @@ Deployment response:
 
 ### Domains
 
+All domain endpoints require a valid authenticated session cookie. Unsafe methods also reject untrusted browser origins.
+
 #### `POST /api/domains`
 
 Creates a custom domain record and starts DNS/SSL provisioning.
@@ -554,6 +560,8 @@ Responses:
 
 - `201`: domain created.
 - `400`: validation error.
+- `401`: missing or invalid session.
+- `403`: untrusted request origin.
 - `409`: domain already exists.
 
 #### `GET /api/domains`
@@ -568,6 +576,7 @@ Responses:
 
 - `200`: domain found.
 - `400`: missing id.
+- `401`: missing or invalid session.
 - `404`: domain not found.
 
 #### `POST /api/domains/:id/retry`
@@ -880,8 +889,7 @@ Default behavior:
 
 These are not criticisms; they are useful facts for future work.
 
-- Auth exists for root setup, login, logout, user reads, and password changes.
-- Project/domain APIs are not yet protected by auth.
+- Auth protects root setup, login, logout, user reads, password changes, project APIs, and domain APIs.
 - Domain creation exists in the API but not in the web form.
 - Worker app is not yet connected to deployment/domain queues.
 - Project deployments do not update Caddy reverse proxy configs.

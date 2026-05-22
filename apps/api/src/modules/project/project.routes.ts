@@ -1,7 +1,10 @@
 import { Router, type Router as ExpressRouter } from "express";
+import { requireAuth } from "../auth/auth.middleware.js";
 import { projectController } from "./project.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
+
+projectRoutes.use(requireAuth);
 
 projectRoutes.post("/", projectController.create);
 projectRoutes.get("/", projectController.getAll);
