@@ -15,6 +15,11 @@ export type CreateUserInput = {
   avatar?: string;
 };
 
-export type CreateUserRecord = CreateUserInput & {
+export type CreateUserRecord = Omit<CreateUserInput, "password"> & {
+  passwordHash: string;
   role: string;
+};
+
+export type UserWithPasswordHash = User & {
+  passwordHash: string;
 };

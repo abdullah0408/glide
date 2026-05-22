@@ -7,7 +7,10 @@ import type {
 } from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
+const API_URL =
+  configuredApiUrl ||
+  `${window.location.protocol}//${window.location.hostname}:3001`;
 
 type ApiSuccess<T> = {
   success: true;
@@ -17,6 +20,28 @@ type ApiSuccess<T> = {
 type ApiError = {
   error?: string;
 };
+
+type User = {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+  role: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type AuthStatusResponse = {
+  needsSetup: boolean;
+  user: User | null;
+};
+
+type AuthenticatedResponse = {
+  user: User;
+  expiresAt: string;
+};
+
+type AuthScreen = "checking" | "setup" | "login" | "authenticated";
 
 const STATUS_LABELS: Record<DomainStatus, string> = {
   pending: "Pending",
@@ -48,6 +73,26 @@ async function readPayload<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
+async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<{ response: Response; payload: T }> {
+  const headers = new Headers(init.headers);
+
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+  const payload = await readPayload<T>(response);
+
+  return { response, payload };
+}
+
 function getErrorMessage(
   payload: ApiSuccess<unknown> | ApiError,
   fallback: string,
@@ -73,6 +118,9 @@ function inferName(repositoryUrl: string): string {
 }
 
 export function App() {
+  const [authScreen, setAuthScreen] = useState<AuthScreen>("checking");
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authMessage, setAuthMessage] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [message, setMessage] = useState("");
@@ -81,9 +129,26 @@ export function App() {
   >({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [deployingProjectId, setDeployingProjectId] = useState<string | null>(
     null,
   );
+  const [setupForm, setSetupForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const [loginForm, setLoginForm] = useState({
+    email: "",
+    password: "",
+  });
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
   const [form, setForm] = useState({
     name: "",
     repositoryUrl: "",
@@ -94,33 +159,65 @@ export function App() {
     port: "3000",
   });
 
+  async function loadAuthStatus() {
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<AuthStatusResponse> | ApiError
+      >("/api/auth/status");
+
+      if (!response.ok || !("data" in payload)) {
+        setAuthScreen("login");
+        setAuthMessage(getErrorMessage(payload, "Unable to check auth status"));
+        return;
+      }
+
+      if (payload.data.needsSetup) {
+        setCurrentUser(null);
+        setAuthScreen("setup");
+        return;
+      }
+
+      if (payload.data.user) {
+        setCurrentUser(payload.data.user);
+        setAuthScreen("authenticated");
+        return;
+      }
+
+      setCurrentUser(null);
+      setAuthScreen("login");
+    } catch {
+      setAuthScreen("login");
+      setAuthMessage("Unable to reach the API.");
+    }
+  }
+
   async function loadData(options: { silent?: boolean } = {}) {
     if (!options.silent) {
       setIsLoading(true);
     }
 
     try {
-      const [projectResponse, domainResponse] = await Promise.all([
-        fetch(`${API_URL}/api/projects`),
-        fetch(`${API_URL}/api/domains`),
-      ]);
-      const [projectPayload, domainPayload] = await Promise.all([
-        readPayload<ApiSuccess<Project[]> | ApiError>(projectResponse),
-        readPayload<ApiSuccess<Domain[]> | ApiError>(domainResponse),
+      const [projectResult, domainResult] = await Promise.all([
+        apiRequest<ApiSuccess<Project[]> | ApiError>("/api/projects"),
+        apiRequest<ApiSuccess<Domain[]> | ApiError>("/api/domains"),
       ]);
 
-      if (!projectResponse.ok || !("data" in projectPayload)) {
-        setMessage(getErrorMessage(projectPayload, "Unable to load projects"));
+      if (!projectResult.response.ok || !("data" in projectResult.payload)) {
+        setMessage(
+          getErrorMessage(projectResult.payload, "Unable to load projects"),
+        );
         return;
       }
 
-      if (!domainResponse.ok || !("data" in domainPayload)) {
-        setMessage(getErrorMessage(domainPayload, "Unable to load domains"));
+      if (!domainResult.response.ok || !("data" in domainResult.payload)) {
+        setMessage(
+          getErrorMessage(domainResult.payload, "Unable to load domains"),
+        );
         return;
       }
 
-      setProjects(projectPayload.data);
-      setDomains(domainPayload.data);
+      setProjects(projectResult.payload.data);
+      setDomains(domainResult.payload.data);
     } catch {
       setMessage("Unable to reach the API.");
     } finally {
@@ -131,6 +228,14 @@ export function App() {
   }
 
   useEffect(() => {
+    void loadAuthStatus();
+  }, []);
+
+  useEffect(() => {
+    if (authScreen !== "authenticated") {
+      return;
+    }
+
     void loadData();
 
     const interval = window.setInterval(() => {
@@ -140,9 +245,13 @@ export function App() {
     return () => {
       window.clearInterval(interval);
     };
-  }, []);
+  }, [authScreen]);
 
   useEffect(() => {
+    if (authScreen !== "authenticated") {
+      return;
+    }
+
     const deploymentIds = projects
       .map((project) => project.latestDeployment?.id)
       .filter((id): id is string => Boolean(id));
@@ -164,12 +273,9 @@ export function App() {
               return null;
             }
 
-            const response = await fetch(
-              `${API_URL}/api/projects/${project.id}/deployments/${deploymentId}`,
-            );
-            const payload = await readPayload<
+            const { response, payload } = await apiRequest<
               ApiSuccess<Deployment> | ApiError
-            >(response);
+            >(`/api/projects/${project.id}/deployments/${deploymentId}`);
 
             if (!response.ok || !("data" in payload)) {
               return null;
@@ -198,7 +304,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [projects]);
+  }, [authScreen, projects]);
 
   const runningCount = useMemo(
     () =>
@@ -235,25 +341,168 @@ export function App() {
     }));
   }
 
+  function resetDashboardState() {
+    setProjects([]);
+    setDomains([]);
+    setDeploymentLogs({});
+    setMessage("");
+    setIsLoading(true);
+  }
+
+  async function handleSetupRoot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsAuthSubmitting(true);
+    setAuthMessage("");
+
+    if (setupForm.password !== setupForm.confirmPassword) {
+      setAuthMessage("Passwords do not match.");
+      setIsAuthSubmitting(false);
+      return;
+    }
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<User> | ApiError
+      >("/api/auth/setup", {
+        method: "POST",
+        body: JSON.stringify({
+          name: setupForm.name,
+          email: setupForm.email,
+          password: setupForm.password,
+        }),
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setAuthMessage(
+          getErrorMessage(payload, "Unable to create root account"),
+        );
+        return;
+      }
+
+      setLoginForm({
+        email: payload.data.email,
+        password: "",
+      });
+      setSetupForm({
+        name: "",
+        email: "",
+        password: "",
+        confirmPassword: "",
+      });
+      setAuthMessage("Root account created. Sign in to continue.");
+      setAuthScreen("login");
+    } catch {
+      setAuthMessage("Unable to reach the API.");
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  }
+
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsAuthSubmitting(true);
+    setAuthMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<AuthenticatedResponse> | ApiError
+      >("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(loginForm),
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setAuthMessage(getErrorMessage(payload, "Unable to sign in"));
+        return;
+      }
+
+      setCurrentUser(payload.data.user);
+      setLoginForm({
+        email: payload.data.user.email,
+        password: "",
+      });
+      setAuthScreen("authenticated");
+      setMessage("");
+    } catch {
+      setAuthMessage("Unable to reach the API.");
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  }
+
+  async function handleLogout() {
+    setAuthMessage("");
+
+    try {
+      await apiRequest<ApiSuccess<{ ok: boolean }> | ApiError>(
+        "/api/auth/logout",
+        {
+          method: "POST",
+        },
+      );
+    } finally {
+      setCurrentUser(null);
+      setAuthScreen("login");
+      resetDashboardState();
+    }
+  }
+
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsChangingPassword(true);
+    setMessage("");
+
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setMessage("New passwords do not match.");
+      setIsChangingPassword(false);
+      return;
+    }
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<AuthenticatedResponse> | ApiError
+      >("/api/auth/password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: passwordForm.currentPassword,
+          newPassword: passwordForm.newPassword,
+        }),
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to change password"));
+        return;
+      }
+
+      setCurrentUser(payload.data.user);
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+      setMessage("Password changed.");
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setIsChangingPassword(false);
+    }
+  }
+
   async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsSubmitting(true);
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/api/projects`, {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Project> | ApiError
+      >("/api/projects", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
         body: JSON.stringify({
           ...form,
           port: Number(form.port),
         }),
       });
-      const payload = await readPayload<ApiSuccess<Project> | ApiError>(
-        response,
-      );
 
       if (!response.ok || !("data" in payload)) {
         setMessage(getErrorMessage(payload, "Unable to create project"));
@@ -283,15 +532,11 @@ export function App() {
     setMessage("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/projects/${projectId}/deployments`,
-        {
-          method: "POST",
-        },
-      );
-      const payload = await readPayload<ApiSuccess<unknown> | ApiError>(
-        response,
-      );
+      const { response, payload } = await apiRequest<
+        ApiSuccess<unknown> | ApiError
+      >(`/api/projects/${projectId}/deployments`, {
+        method: "POST",
+      });
 
       if (!response.ok || !("data" in payload)) {
         setMessage(getErrorMessage(payload, "Unable to start deployment"));
@@ -307,6 +552,156 @@ export function App() {
     }
   }
 
+  if (authScreen !== "authenticated") {
+    const isSetup = authScreen === "setup";
+
+    return (
+      <main className="auth-shell" aria-label="Glide authentication">
+        <section className="auth-panel">
+          <div>
+            <p className="eyebrow">Glide</p>
+            <h1>
+              {authScreen === "checking"
+                ? "Checking access"
+                : isSetup
+                  ? "Create root account"
+                  : "Sign in"}
+            </h1>
+          </div>
+
+          {authScreen === "checking" ? (
+            <p className="empty-state">Checking session.</p>
+          ) : null}
+
+          {isSetup ? (
+            <form className="auth-form" onSubmit={handleSetupRoot}>
+              <label>
+                Name
+                <input
+                  value={setupForm.name}
+                  autoComplete="name"
+                  onChange={(event) =>
+                    setSetupForm((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Email
+                <input
+                  value={setupForm.email}
+                  type="email"
+                  autoComplete="email"
+                  onChange={(event) =>
+                    setSetupForm((current) => ({
+                      ...current,
+                      email: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Password
+                <input
+                  value={setupForm.password}
+                  type="password"
+                  autoComplete="new-password"
+                  onChange={(event) =>
+                    setSetupForm((current) => ({
+                      ...current,
+                      password: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Confirm password
+                <input
+                  value={setupForm.confirmPassword}
+                  type="password"
+                  autoComplete="new-password"
+                  onChange={(event) =>
+                    setSetupForm((current) => ({
+                      ...current,
+                      confirmPassword: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={
+                  isAuthSubmitting ||
+                  !setupForm.name.trim() ||
+                  !setupForm.email.trim() ||
+                  !setupForm.password ||
+                  !setupForm.confirmPassword
+                }
+              >
+                {isAuthSubmitting ? "Creating" : "Create root"}
+              </button>
+            </form>
+          ) : null}
+
+          {authScreen === "login" ? (
+            <form className="auth-form" onSubmit={handleLogin}>
+              <label>
+                Email
+                <input
+                  value={loginForm.email}
+                  type="email"
+                  autoComplete="email"
+                  onChange={(event) =>
+                    setLoginForm((current) => ({
+                      ...current,
+                      email: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label>
+                Password
+                <input
+                  value={loginForm.password}
+                  type="password"
+                  autoComplete="current-password"
+                  onChange={(event) =>
+                    setLoginForm((current) => ({
+                      ...current,
+                      password: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={
+                  isAuthSubmitting ||
+                  !loginForm.email.trim() ||
+                  !loginForm.password
+                }
+              >
+                {isAuthSubmitting ? "Signing in" : "Sign in"}
+              </button>
+            </form>
+          ) : null}
+
+          {authMessage ? <p className="message">{authMessage}</p> : null}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="shell" aria-label="Glide dashboard">
       <section className="workspace">
@@ -316,14 +711,29 @@ export function App() {
             <h1>Ship a Next.js app</h1>
           </div>
 
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
-          >
-            {isLoading ? "Refreshing" : "Refresh"}
-          </button>
+          <div className="account-actions">
+            <div className="account-summary">
+              <strong>{currentUser?.name}</strong>
+              <span>{currentUser?.email}</span>
+            </div>
+
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void loadData()}
+              disabled={isLoading}
+            >
+              {isLoading ? "Refreshing" : "Refresh"}
+            </button>
+
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void handleLogout()}
+            >
+              Sign out
+            </button>
+          </div>
         </header>
 
         <section className="metrics" aria-label="Project deployment totals">
@@ -343,6 +753,73 @@ export function App() {
             <span>Failed</span>
             <strong>{failedCount}</strong>
           </div>
+        </section>
+
+        <section className="security-panel" aria-label="Account security">
+          <div className="section-heading compact-heading">
+            <p className="eyebrow">Account</p>
+            <h2>Password</h2>
+          </div>
+
+          <form className="password-form" onSubmit={handleChangePassword}>
+            <label>
+              Current password
+              <input
+                value={passwordForm.currentPassword}
+                type="password"
+                autoComplete="current-password"
+                onChange={(event) =>
+                  setPasswordForm((current) => ({
+                    ...current,
+                    currentPassword: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label>
+              New password
+              <input
+                value={passwordForm.newPassword}
+                type="password"
+                autoComplete="new-password"
+                onChange={(event) =>
+                  setPasswordForm((current) => ({
+                    ...current,
+                    newPassword: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label>
+              Confirm new password
+              <input
+                value={passwordForm.confirmPassword}
+                type="password"
+                autoComplete="new-password"
+                onChange={(event) =>
+                  setPasswordForm((current) => ({
+                    ...current,
+                    confirmPassword: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <button
+              className="secondary-button"
+              type="submit"
+              disabled={
+                isChangingPassword ||
+                !passwordForm.currentPassword ||
+                !passwordForm.newPassword ||
+                !passwordForm.confirmPassword
+              }
+            >
+              {isChangingPassword ? "Changing" : "Change password"}
+            </button>
+          </form>
         </section>
 
         <form className="deploy-form" onSubmit={handleCreateProject}>

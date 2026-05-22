@@ -1,8 +1,57 @@
 import type { RequestHandler } from "express";
+import { env } from "../config/env.js";
 
-export const corsMiddleware: RequestHandler = (_request, response, next) => {
-  response.setHeader("Access-Control-Allow-Origin", "*");
-  response.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+function hostWithoutPort(host: string): string {
+  if (host.startsWith("[")) {
+    return host.slice(1, host.indexOf("]"));
+  }
+
+  return host.split(":")[0] ?? host;
+}
+
+function isLocalhost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+export function isAllowedCorsOrigin(
+  origin: string,
+  requestHost: string | undefined,
+): boolean {
+  if (env.corsOrigins.includes(origin)) {
+    return true;
+  }
+
+  let originUrl: URL;
+
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  const apiHostname = requestHost ? hostWithoutPort(requestHost) : "";
+
+  if (apiHostname && originUrl.hostname === apiHostname) {
+    return true;
+  }
+
+  return isLocalhost(originUrl.hostname) && isLocalhost(apiHostname);
+}
+
+export const corsMiddleware: RequestHandler = (request, response, next) => {
+  const origin = request.headers.origin;
+
+  response.setHeader("Vary", "Origin");
+
+  if (origin && isAllowedCorsOrigin(origin, request.headers.host)) {
+    response.setHeader("Access-Control-Allow-Origin", origin);
+    response.setHeader("Access-Control-Allow-Credentials", "true");
+  }
+
+  response.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+  );
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   next();

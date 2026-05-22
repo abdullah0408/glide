@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { authRoutes } from "../modules/auth/auth.routes.js";
 import { domainRoutes } from "../modules/domain/domain.routes.js";
 import { healthController } from "../modules/health/health.controller.js";
 import { healthRoutes } from "../modules/health/health.routes.js";
@@ -8,6 +9,7 @@ import { userRoutes } from "../modules/user/user.routes.js";
 export const routes: Router = Router();
 
 routes.get("/", healthController.check);
+routes.use("/auth", authRoutes);
 routes.use("/health", healthRoutes);
 routes.use("/users", userRoutes);
 routes.use("/domains", domainRoutes);

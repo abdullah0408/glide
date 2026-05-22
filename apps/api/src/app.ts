@@ -7,11 +7,20 @@ import { requestLoggerMiddleware } from "./middlewares/request-logger.middleware
 
 export const app: Express = express();
 
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+
+app.use((_request, response, next) => {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Referrer-Policy", "same-origin");
+  response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
 app.use(corsMiddleware);
 app.options("*", (_request, response) => {
   response.sendStatus(204);
 });
-app.use(express.json());
+app.use(express.json({ limit: "32kb" }));
 app.use(requestLoggerMiddleware);
 
 app.use("/api", routes);

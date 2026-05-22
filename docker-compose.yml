@@ -38,6 +38,8 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 3001
       DATABASE_URL: postgresql://glide:glide@postgres:5432/glide
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      AUTH_SESSION_DAYS: ${AUTH_SESSION_DAYS:-7}
       SERVER_PUBLIC_IP: ${SERVER_PUBLIC_IP:-}
       PUBLIC_IP_LOOKUP_URL: ${PUBLIC_IP_LOOKUP_URL:-https://api.ipify.org}
       CADDY_SITES_DIR: /etc/caddy/sites
@@ -90,7 +92,7 @@ services:
       context: .
       dockerfile: infra/docker/web.Dockerfile
       args:
-        VITE_API_URL: http://localhost:3001
+        VITE_API_URL: ${VITE_API_URL:-}
     ports:
       - "5173:80"
     depends_on:

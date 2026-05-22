@@ -129,17 +129,34 @@ Fields:
 - `id`: string primary key.
 - `name`: required string.
 - `email`: unique required string.
-- `password`: required string.
+- `passwordHash`: required string, mapped to the existing `password` database column.
 - `avatar`: optional string.
 - `role`: string, defaults to `user`.
 - `createdAt`, `updatedAt`: timestamps.
 
 Behavior:
 
-- The first created user becomes `admin`.
-- Later users become `user`.
-- Passwords are stored as provided by the API. There is no hashing in the current code.
+- The one-time root setup flow creates the first user with role `admin`.
+- A partial unique index prevents more than one `admin` user.
+- Passwords are stored as versioned `scrypt` hashes. Plain-text passwords are never returned.
 - Returned user records omit the password.
+
+### Session
+
+Fields:
+
+- `id`: string primary key.
+- `userId`: foreign key to `User`, cascade delete.
+- `tokenHash`: SHA-256 hash of an opaque session token, unique.
+- `expiresAt`: session expiry timestamp.
+- `createdAt`, `lastSeenAt`, `revokedAt`: timestamps.
+
+Behavior:
+
+- The API sends the opaque token only in an HttpOnly, SameSite=Lax cookie.
+- The raw session token is not stored in the database.
+- Login, logout, and password change endpoints use this table.
+- Password changes revoke existing sessions and issue a fresh session.
 
 ### Domain
 
@@ -240,11 +257,35 @@ Response:
 
 Same health controller as `GET /api`.
 
-### Users
+### Auth
 
-#### `POST /api/users`
+#### `GET /api/auth/status`
 
-Creates a user.
+Returns whether root setup is still required and, if a valid session cookie is present, the current user.
+
+Response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "needsSetup": false,
+    "user": {
+      "id": "cm...",
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "avatar": null,
+      "role": "admin",
+      "createdAt": "2026-05-23T10:00:00.000Z",
+      "updatedAt": "2026-05-23T10:00:00.000Z"
+    }
+  }
+}
+```
+
+#### `POST /api/auth/setup`
+
+Creates the one-time root account. This endpoint only succeeds when there are no users.
 
 Request body:
 
@@ -252,53 +293,84 @@ Request body:
 {
   "name": "Ada Lovelace",
   "email": "ada@example.com",
-  "password": "plain-text-password",
-  "avatar": "https://example.com/avatar.png"
+  "password": "long-strong-password"
 }
 ```
-
-Validation:
-
-- `name` is required and trimmed.
-- `email` is required, lowercased, trimmed, and must contain `@`.
-- `password` is required.
-- `avatar` is optional and trimmed.
 
 Responses:
 
-- `201`: user created.
+- `201`: root account created.
 - `400`: validation error.
-- `409`: email already exists.
+- `409`: root account already exists.
+- `429`: too many setup attempts.
 
-Example success:
+#### `POST /api/auth/login`
+
+Verifies email/password, creates a session, and sends the session token in an HttpOnly cookie.
+
+Request body:
 
 ```json
 {
-  "success": true,
-  "data": {
-    "id": "cm...",
-    "name": "Ada Lovelace",
-    "email": "ada@example.com",
-    "avatar": null,
-    "role": "admin",
-    "createdAt": "2026-05-23T10:00:00.000Z",
-    "updatedAt": "2026-05-23T10:00:00.000Z"
-  }
+  "email": "ada@example.com",
+  "password": "long-strong-password"
 }
 ```
 
+Responses:
+
+- `200`: authenticated.
+- `400`: validation error.
+- `401`: invalid email or password.
+- `429`: too many login attempts.
+
+#### `POST /api/auth/logout`
+
+Revokes the current session and clears the session cookie.
+
+#### `POST /api/auth/password`
+
+Changes the signed-in user's password. Requires the current password and a valid session cookie.
+
+Request body:
+
+```json
+{
+  "currentPassword": "old-long-strong-password",
+  "newPassword": "new-long-strong-password"
+}
+```
+
+Responses:
+
+- `200`: password changed and session rotated.
+- `400`: validation error.
+- `401`: missing session or incorrect current password.
+- `429`: too many password change attempts.
+
+### Users
+
+#### `POST /api/users`
+
+Disabled for public use. Account creation is handled by `POST /api/auth/setup` until a full admin user-management flow exists.
+
+Responses:
+
+- `403`: user creation is handled by the root setup flow.
+
 #### `GET /api/users`
 
-Returns all users ordered newest first.
+Returns all users ordered newest first. Requires an authenticated `admin` session.
 
 #### `GET /api/users/:id`
 
-Returns one user by id.
+Returns one user by id. Requires an authenticated `admin` session.
 
 Responses:
 
 - `200`: user found.
 - `400`: missing id.
+- `401`: missing or non-admin session.
 - `404`: user not found.
 
 ### Projects
@@ -623,6 +695,8 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `DATABASE_URL` | none | API, worker, Compose | PostgreSQL connection string. Required for API database access. |
 | `API_HOST` | `0.0.0.0` | API | Express bind host. |
 | `API_PORT` | `3001` | API | Express port. |
+| `CORS_ORIGINS` | empty | API | Optional comma-separated browser origins allowed to send credentialed API requests. Same-host origins are allowed automatically. |
+| `AUTH_SESSION_DAYS` | `7` | API | Number of days before auth sessions expire. |
 | `ADMIN_EMAIL` | `admin@example.com` | Caddy | Email for Caddy ACME config. |
 | `CADDY_HTTP_PORT` | `8081` in Compose | Compose | Host HTTP port mapped to Caddy port 80. |
 | `CADDY_HTTPS_PORT` | `8443` in Compose | Compose | Host HTTPS port mapped to Caddy port 443. |
@@ -640,7 +714,7 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `SSL_POLL_INTERVAL_MS` | `5000` | API | Delay between HTTPS checks. |
 | `SSL_MAX_ATTEMPTS` | `24` | API | Max HTTPS checks before SSL failure. |
 | `DNS_TIMEOUT_MS` | `5000` | API | DNS lookup timeout. |
-| `VITE_API_URL` | `http://localhost:3001` | Web | API URL compiled into the web app. |
+| `VITE_API_URL` | empty | Web | Optional API URL compiled into the web app. When empty, the browser uses the current hostname on port `3001`. |
 | `WORKER_INTERVAL_MS` | `10000` | Worker | Heartbeat interval. |
 | `LOG_LEVEL` | `info` | Shared logger | Use `debug` for debug logging. |
 | `NODE_ENV` | none | Shared logger, runtime | Production logger defaults to JSON. |
@@ -806,8 +880,8 @@ Default behavior:
 
 These are not criticisms; they are useful facts for future work.
 
-- No authentication/session system protects the API.
-- User passwords are not hashed.
+- Auth exists for root setup, login, logout, user reads, and password changes.
+- Project/domain APIs are not yet protected by auth.
 - Domain creation exists in the API but not in the web form.
 - Worker app is not yet connected to deployment/domain queues.
 - Project deployments do not update Caddy reverse proxy configs.
@@ -831,4 +905,3 @@ Use this map when adding features:
 | Change dashboard behavior | `apps/web/src/app.tsx` and `apps/web/src/styles.css`. |
 | Change logging | `packages/shared/src/logger.ts` and API logger config. |
 | Change container setup | `docker-compose.yml` and files in `infra/docker`. |
-

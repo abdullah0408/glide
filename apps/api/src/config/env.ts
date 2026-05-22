@@ -24,6 +24,13 @@ function numberFromEnv(name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function listFromEnv(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 export const env = {
   host: process.env.API_HOST ?? "0.0.0.0",
   port: Number(process.env.API_PORT ?? 3001),
@@ -46,4 +53,6 @@ export const env = {
   sslPollIntervalMs: numberFromEnv("SSL_POLL_INTERVAL_MS", 5000),
   sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
   dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000),
+  authSessionDays: numberFromEnv("AUTH_SESSION_DAYS", 7),
+  corsOrigins: listFromEnv("CORS_ORIGINS"),
 };

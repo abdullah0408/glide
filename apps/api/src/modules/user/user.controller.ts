@@ -1,7 +1,8 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
+import { authService } from "../auth/auth.service.js";
+import { getSessionToken } from "../auth/session-cookie.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { userService } from "./user.service.js";
-import { validateCreateUser } from "./user.validation.js";
 
 type UserController = {
   create: RequestHandler;
@@ -9,26 +10,22 @@ type UserController = {
   getAll: RequestHandler;
 };
 
+async function requireAdmin(request: Request) {
+  const session = await authService.getSession(getSessionToken(request));
+
+  if (session?.user.role !== "admin") {
+    return null;
+  }
+
+  return session.user;
+}
+
 export const userController: UserController = {
-  create: async (request, response, next) => {
+  create: async (_request, response, next) => {
     try {
-      const validation = validateCreateUser(request.body);
-
-      if (!validation.success) {
-        response.status(400).json({ error: validation.error });
-        return;
-      }
-
-      const user = await userService.createUser(validation.data);
-
-      if (!user) {
-        response.status(409).json({
-          error: "User with this email already exists"
-        });
-        return;
-      }
-
-      sendSuccess(response, user, 201);
+      response.status(403).json({
+        error: "User creation is handled by the root setup flow"
+      });
     } catch (error) {
       next(error);
     }
@@ -36,6 +33,13 @@ export const userController: UserController = {
 
   getById: async (request, response, next) => {
     try {
+      const currentUser = await requireAdmin(request);
+
+      if (!currentUser) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
       const { id } = request.params;
 
       if (!id) {
@@ -58,6 +62,13 @@ export const userController: UserController = {
 
   getAll: async (_request, response, next) => {
     try {
+      const currentUser = await requireAdmin(_request);
+
+      if (!currentUser) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
       const users = await userService.getUsers();
 
       sendSuccess(response, users);

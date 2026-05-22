@@ -62,6 +62,34 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "User_admin_once_idx"
+    ON "User" ((role))
+    WHERE role = 'admin';
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "Session" (
+      id text PRIMARY KEY,
+      "userId" text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+      "tokenHash" text NOT NULL UNIQUE,
+      "expiresAt" timestamp(3) NOT NULL,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "lastSeenAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "revokedAt" timestamp(3)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "Session_userId_idx"
+    ON "Session"("userId");
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "Session_expiresAt_idx"
+    ON "Session"("expiresAt");
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS "Domain" (
       id text PRIMARY KEY,
       domain text NOT NULL UNIQUE,

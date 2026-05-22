@@ -368,6 +368,7 @@ Useful commands:
 
 Open:
   http://localhost:5173
+  http://<server-ip>:5173
 
 API:
   http://localhost:3001
