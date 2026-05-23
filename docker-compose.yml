@@ -51,6 +51,10 @@ services:
       DEPLOYMENT_HOST_PORT_START: ${DEPLOYMENT_HOST_PORT_START:-3001}
       DEPLOYMENT_BASE_DOMAIN: ${DEPLOYMENT_BASE_DOMAIN:-localhost}
       DEPLOYMENT_PUBLIC_PORT: ${DEPLOYMENT_PUBLIC_PORT:-8081}
+      GLIDE_WORKER_URL: http://worker:3002
+      GLIDE_WORKER_ID: ${GLIDE_WORKER_ID:-worker_local}
+      GLIDE_WORKER_SIGNING_SECRET: ${GLIDE_WORKER_SIGNING_SECRET:-dev-worker-signing-secret-change-me}
+      GLIDE_WORKER_API_TOKEN: ${GLIDE_WORKER_API_TOKEN:-dev-worker-api-token-change-me}
       SSL_POLL_INTERVAL_MS: ${SSL_POLL_INTERVAL_MS:-5000}
       SSL_MAX_ATTEMPTS: ${SSL_MAX_ATTEMPTS:-24}
       DNS_TIMEOUT_MS: ${DNS_TIMEOUT_MS:-5000}
@@ -69,20 +73,29 @@ services:
         condition: service_healthy
       caddy:
         condition: service_started
+      worker:
+        condition: service_started
 
   worker:
     build:
       context: .
       dockerfile: infra/docker/worker.Dockerfile
     environment:
-      DATABASE_URL: postgresql://glide:glide@postgres:5432/glide
-      WORKER_INTERVAL_MS: 10000
+      WORKER_HOST: 0.0.0.0
+      WORKER_PORT: 3002
+      GLIDE_API_URL: http://api:3001
+      GLIDE_WORKER_ID: ${GLIDE_WORKER_ID:-worker_local}
+      GLIDE_WORKER_SIGNING_SECRET: ${GLIDE_WORKER_SIGNING_SECRET:-dev-worker-signing-secret-change-me}
+      GLIDE_WORKER_API_TOKEN: ${GLIDE_WORKER_API_TOKEN:-dev-worker-api-token-change-me}
+      DEPLOYMENT_NODE_IMAGE: ${DEPLOYMENT_NODE_IMAGE:-node:22-alpine}
+      DEPLOYMENT_HOST_PORT_START: ${DEPLOYMENT_HOST_PORT_START:-3001}
     volumes:
       - ./storage/repos:/app/storage/repos
       - ./storage/builds:/app/storage/builds
       - ./storage/logs:/app/storage/logs
       - ./storage/certs:/app/storage/certs
       - ./storage/volumes:/app/storage/volumes
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy

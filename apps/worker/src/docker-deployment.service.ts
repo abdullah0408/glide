@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { env } from "../../config/env.js";
-import { logger } from "../../config/logger.js";
-import type { ProjectRecord } from "./project.types.js";
+import { env } from "./config.js";
+import { logger } from "./logger.js";
+import type { JobManifest } from "./api-client.js";
 
 const execFileAsync = promisify(execFile);
 const maxBuffer = 1024 * 1024 * 20;
@@ -105,10 +105,10 @@ function environmentArgs(entries: string[]): string[] {
   return entries.flatMap((entry) => ["-e", entry]);
 }
 
-function appEnvironment(project: ProjectRecord, command: string): string[] {
+function appEnvironment(job: JobManifest, command: string): string[] {
   return [
-    ...parseEnvironmentVariables(project.environmentVariables),
-    `PORT=${project.port}`,
+    ...parseEnvironmentVariables(job.environmentVariables),
+    `PORT=${job.port}`,
     "HOSTNAME=0.0.0.0",
     "NEXT_TELEMETRY_DISABLED=1",
     command,
@@ -262,11 +262,10 @@ export const dockerDeploymentService = {
   },
 
   async cloneRepository(
-    project: ProjectRecord,
-    deploymentId: string,
+    job: JobManifest,
     onLog: LogWriter,
-  ) {
-    const volumeName = this.volumeName(project.id, deploymentId);
+  ): Promise<{ volumeName: string; commitSha: string }> {
+    const volumeName = this.volumeName(job.projectId, job.id);
     await onLog(`\nCreating clean deployment volume ${volumeName}\n`);
     await execFileAsync("docker", ["volume", "rm", "-f", volumeName], {
       maxBuffer,
@@ -277,9 +276,9 @@ export const dockerDeploymentService = {
         "volume",
         "create",
         "--label",
-        `glide.project-id=${project.id}`,
+        `glide.project-id=${job.projectId}`,
         "--label",
-        `glide.deployment-id=${deploymentId}`,
+        `glide.deployment-id=${job.id}`,
         volumeName,
       ],
       { maxBuffer },
@@ -291,11 +290,11 @@ export const dockerDeploymentService = {
         "run",
         "--rm",
         "--name",
-        this.builderName(deploymentId),
+        this.builderName(job.id),
         "-v",
         `${volumeName}:${workspaceMountPath}`,
         "-e",
-        `GIT_REPOSITORY_URL=${project.repositoryUrl}`,
+        `GIT_REPOSITORY_URL=${job.repositoryUrl}`,
         env.deploymentNodeImage,
         "sh",
         "-lc",
@@ -303,7 +302,7 @@ export const dockerDeploymentService = {
       ],
       onLog,
       {
-        title: `docker run ${env.deploymentNodeImage} clone ${project.repositoryUrl}`,
+        title: `docker run ${env.deploymentNodeImage} clone ${job.repositoryUrl}`,
       },
     );
 
@@ -326,24 +325,23 @@ export const dockerDeploymentService = {
   },
 
   async buildProject(
-    project: ProjectRecord,
-    deploymentId: string,
+    job: JobManifest,
     volumeName: string,
     onLog: LogWriter,
-  ) {
+  ): Promise<{ imageTag: string }> {
     await runStreamingCommand(
       "docker",
       [
         "run",
         "--rm",
         "--name",
-        this.builderName(deploymentId),
+        this.builderName(job.id),
         "-v",
         `${volumeName}:${workspaceMountPath}`,
         "-e",
-        `ROOT_DIRECTORY=${project.rootDirectory}`,
+        `ROOT_DIRECTORY=${job.rootDirectory}`,
         ...environmentArgs(
-          appEnvironment(project, `BUILD_COMMAND=${project.buildCommand}`),
+          appEnvironment(job, `BUILD_COMMAND=${job.buildCommand}`),
         ),
         env.deploymentNodeImage,
         "sh",
@@ -352,7 +350,7 @@ export const dockerDeploymentService = {
       ],
       onLog,
       {
-        title: `docker run ${env.deploymentNodeImage} build ${project.buildCommand}`,
+        title: `docker run ${env.deploymentNodeImage} build ${job.buildCommand}`,
       },
     );
 
@@ -362,12 +360,11 @@ export const dockerDeploymentService = {
   },
 
   async runContainer(
-    project: ProjectRecord,
-    deploymentId: string,
+    job: JobManifest,
     volumeName: string,
     onLog: LogWriter,
-  ) {
-    const containerName = this.containerName(project.id);
+  ): Promise<{ containerName: string; hostPort: number; url: string }> {
+    const containerName = this.containerName(job.projectId);
     await onLog(
       `\nRemoving previous container ${containerName} if it exists\n`,
     );
@@ -385,17 +382,17 @@ export const dockerDeploymentService = {
         "--name",
         containerName,
         "--label",
-        `glide.project-id=${project.id}`,
+        `glide.project-id=${job.projectId}`,
         "--label",
-        `glide.deployment-id=${deploymentId}`,
+        `glide.deployment-id=${job.id}`,
         "-p",
-        `${hostPort}:${project.port}`,
+        `${hostPort}:${job.port}`,
         "-v",
         `${volumeName}:${workspaceMountPath}`,
         "-e",
-        `ROOT_DIRECTORY=${project.rootDirectory}`,
+        `ROOT_DIRECTORY=${job.rootDirectory}`,
         ...environmentArgs(
-          appEnvironment(project, `START_COMMAND=${project.startCommand}`),
+          appEnvironment(job, `START_COMMAND=${job.startCommand}`),
         ),
         env.deploymentNodeImage,
         "sh",
@@ -404,7 +401,7 @@ export const dockerDeploymentService = {
       ],
       onLog,
       {
-        title: `docker run -d --name ${containerName} -p ${hostPort}:${project.port} ${env.deploymentNodeImage}`,
+        title: `docker run -d --name ${containerName} -p ${hostPort}:${job.port} ${env.deploymentNodeImage}`,
       },
     );
 

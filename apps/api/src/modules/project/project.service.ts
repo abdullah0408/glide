@@ -5,7 +5,7 @@ import type {
 } from "@glide/shared";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
-import { dockerDeploymentService } from "./docker-deployment.service.js";
+import { workerClient } from "../worker/worker-client.js";
 import { projectRepository } from "./project.repository.js";
 import type {
   CreateProjectInput,
@@ -98,6 +98,11 @@ async function failDeployment(
     error,
   });
 
+  await projectRepository.appendDeploymentLogs(
+    deploymentId,
+    `\nDeployment failed: ${message}\n`,
+  );
+
   await projectRepository.updateDeployment(deploymentId, {
     status: "failed",
     error: message,
@@ -115,7 +120,7 @@ export const projectService = {
 
     const project = await projectRepository.createProject(input);
     const deployment = await projectRepository.createDeployment(project.id);
-    this.startDeployment(project, deployment);
+    this.startDeployment(deployment);
 
     return toProjectResponse(project, deployment);
   },
@@ -150,78 +155,22 @@ export const projectService = {
     }
 
     const deployment = await projectRepository.createDeployment(project.id);
-    this.startDeployment(project, deployment);
+    this.startDeployment(deployment);
 
     return toDeploymentResponse(deployment);
   },
 
-  startDeployment(project: ProjectRecord, deployment: DeploymentRecord): void {
-    void this.runDeployment(project, deployment).catch((error) =>
+  startDeployment(deployment: DeploymentRecord): void {
+    void this.dispatchDeployment(deployment).catch((error) =>
       failDeployment(deployment.id, error),
     );
   },
 
-  async runDeployment(
-    project: ProjectRecord,
-    deployment: DeploymentRecord,
-  ): Promise<void> {
-    const writeLog = (chunk: string) =>
-      projectRepository.appendDeploymentLogs(deployment.id, chunk);
-
-    try {
-      await projectRepository.updateDeployment(deployment.id, {
-        status: "cloning",
-      });
-
-      const clone = await dockerDeploymentService.cloneRepository(
-        project,
-        deployment.id,
-        writeLog,
-      );
-
-      await projectRepository.updateDeployment(deployment.id, {
-        commitSha: clone.commitSha,
-        status: "building",
-      });
-
-      const build = await dockerDeploymentService.buildProject(
-        project,
-        deployment.id,
-        clone.volumeName,
-        writeLog,
-      );
-
-      await projectRepository.updateDeployment(deployment.id, {
-        imageTag: build.imageTag,
-        status: "deploying",
-      });
-
-      const container = await dockerDeploymentService.runContainer(
-        project,
-        deployment.id,
-        clone.volumeName,
-        writeLog,
-      );
-
-      await projectRepository.updateDeployment(deployment.id, {
-        containerName: container.containerName,
-        hostPort: container.hostPort,
-        status: "running",
-        error: null,
-        finishedAt: new Date(),
-      });
-      await writeLog(`\nDeployment is running at ${container.url}\n`);
-      dockerDeploymentService.followContainerLogs(
-        container.containerName,
-        writeLog,
-      );
-    } catch (error) {
-      await writeLog(
-        `\nDeployment failed: ${
-          error instanceof Error ? error.message : "Unknown deployment failure"
-        }\n`,
-      );
-      await failDeployment(deployment.id, error);
-    }
+  async dispatchDeployment(deployment: DeploymentRecord): Promise<void> {
+    await projectRepository.appendDeploymentLogs(
+      deployment.id,
+      `Queued deployment ${deployment.id} for worker ${env.workerId}\n`,
+    );
+    await workerClient.sendRunJobRequest(deployment.id);
   },
 };

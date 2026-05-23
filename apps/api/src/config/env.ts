@@ -55,4 +55,12 @@ export const env = {
   dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000),
   authSessionDays: numberFromEnv("AUTH_SESSION_DAYS", 7),
   corsOrigins: listFromEnv("CORS_ORIGINS"),
+  workerUrl: process.env.GLIDE_WORKER_URL ?? "http://localhost:3002",
+  workerId: process.env.GLIDE_WORKER_ID ?? "worker_local",
+  workerSigningSecret: process.env.GLIDE_WORKER_SIGNING_SECRET ?? "",
+  workerApiToken: process.env.GLIDE_WORKER_API_TOKEN ?? "",
+  workerRequestTimeoutMs: numberFromEnv(
+    "GLIDE_WORKER_REQUEST_TIMEOUT_MS",
+    5000,
+  ),
 };

@@ -8,18 +8,18 @@ This document describes the project as it exists in the codebase today. It is in
 
 Glide is a pnpm workspace with these main parts:
 
-| Path | Purpose |
-| --- | --- |
-| `apps/web` | React/Vite dashboard for creating projects, triggering deployments, viewing deployment logs, and seeing domain SSL state. |
-| `apps/api` | Express API. Owns HTTP routes, validation, database access, deployment orchestration, DNS checks, and Caddy config updates. |
-| `apps/worker` | Placeholder background worker. Currently only logs a heartbeat; deployment and domain workers still run inside the API process. |
-| `packages/shared` | Shared TypeScript types and logger used by API, web, and worker. |
-| `packages/config` | Shared TypeScript config files. |
-| `prisma` | Prisma schema that mirrors the database shape. Runtime database access currently uses `pg` and handwritten SQL, not Prisma Client. |
-| `infra/docker` | Dockerfiles for API, web, worker, and JavaScript runtime images. |
-| `infra/gateway` | Caddy gateway config. Generated site configs are imported from `infra/gateway/generated`. |
-| `storage` | Runtime directories for repos, builds, logs, certs, and app volumes. |
-| `scripts` | Linux bootstrap script for Docker and Compose setup. |
+| Path              | Purpose                                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`        | React/Vite dashboard for creating projects, triggering deployments, viewing deployment logs, and seeing domain SSL state.                        |
+| `apps/api`        | Express API. Owns HTTP routes, validation, database access, signed deployment dispatch, DNS checks, and Caddy config updates.                    |
+| `apps/worker`     | Express worker that accepts signed deployment jobs, verifies freshness/nonces, runs Docker deployments, and reports status/logs back to the API. |
+| `packages/shared` | Shared TypeScript types and logger used by API, web, and worker.                                                                                 |
+| `packages/config` | Shared TypeScript config files.                                                                                                                  |
+| `prisma`          | Prisma schema that mirrors the database shape. Runtime database access currently uses `pg` and handwritten SQL, not Prisma Client.               |
+| `infra/docker`    | Dockerfiles for API, web, worker, and JavaScript runtime images.                                                                                 |
+| `infra/gateway`   | Caddy gateway config. Generated site configs are imported from `infra/gateway/generated`.                                                        |
+| `storage`         | Runtime directories for repos, builds, logs, certs, and app volumes.                                                                             |
+| `scripts`         | Linux bootstrap script for Docker and Compose setup.                                                                                             |
 
 The local Docker Compose stack runs PostgreSQL, Caddy, API, worker, and web.
 
@@ -89,13 +89,11 @@ Errors use this shape:
 
 Package: `@glide/worker`
 
-The worker currently logs a deployment queue heartbeat on an interval:
+The worker exposes `POST /jobs/run` and only accepts signed requests from the API. Each request must include `X-Glide-Worker-Id`, `X-Glide-Timestamp`, `X-Glide-Nonce`, and `X-Glide-Signature`; the signature covers method, path, timestamp, nonce, and raw request body. The worker rejects stale timestamps, replayed nonces, unknown worker ids, invalid signatures, and bodies that are not shaped as `{ "jobId": "..." }`.
 
-```txt
-WORKER_INTERVAL_MS default: 10000
-```
+After accepting a job, the worker fetches the job manifest from `GET /api/worker/jobs/:jobId` using `GLIDE_WORKER_API_TOKEN`, verifies the API still considers the job runnable, runs the Docker deployment, and reports status/logs through `/api/worker/jobs/:jobId/status` and `/api/worker/jobs/:jobId/logs`.
 
-Important current-state note: files named `domain-provisioning.worker.ts` and `ssl-monitor.worker.ts` live inside the API module and have TODO comments saying they should move to the worker. Deployments also run in the API process today.
+Important current-state note: files named `domain-provisioning.worker.ts` and `ssl-monitor.worker.ts` still live inside the API module and have TODO comments saying they should move to the worker.
 
 ### Caddy
 
@@ -699,34 +697,42 @@ example.com {
 
 The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.env`.
 
-| Variable | Default | Used by | Purpose |
-| --- | --- | --- | --- |
-| `DATABASE_URL` | none | API, worker, Compose | PostgreSQL connection string. Required for API database access. |
-| `API_HOST` | `0.0.0.0` | API | Express bind host. |
-| `API_PORT` | `3001` | API | Express port. |
-| `CORS_ORIGINS` | empty | API | Optional comma-separated browser origins allowed to send credentialed API requests. Same-host origins are allowed automatically. |
-| `AUTH_SESSION_DAYS` | `7` | API | Number of days before auth sessions expire. |
-| `ADMIN_EMAIL` | `admin@example.com` | Caddy | Email for Caddy ACME config. |
-| `CADDY_HTTP_PORT` | `8081` in Compose | Compose | Host HTTP port mapped to Caddy port 80. |
-| `CADDY_HTTPS_PORT` | `8443` in Compose | Compose | Host HTTPS port mapped to Caddy port 443. |
-| `SERVER_PUBLIC_IP` | empty | API domain checks | Expected public IP. If empty, API fetches it. |
-| `PUBLIC_IP_LOOKUP_URL` | `https://api.ipify.org` | API domain checks | URL used to discover public IP. |
-| `CADDY_SITES_DIR` | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API | Directory where generated `.caddy` files are written. |
-| `CADDY_CONTAINER_NAME` | `glide-caddy` | API | Container name used for `docker exec` reloads. |
-| `CADDY_CONFIG_PATH` | `/etc/caddy/Caddyfile` | API | Caddy config path inside Caddy container. |
-| `DEPLOYMENT_REPOS_DIR` | `storage/repos` | API | Configured but not central to current Docker volume deployment flow. |
-| `DEPLOYMENT_DOCKER_NETWORK` | `glide_default` | API | Configured but not currently used by deployment service. |
-| `DEPLOYMENT_NODE_IMAGE` | `node:22-alpine` | API | Docker image used to clone, build, and run apps. |
-| `DEPLOYMENT_HOST_PORT_START` | `3001` | API | First host port to try for deployed apps. |
-| `DEPLOYMENT_BASE_DOMAIN` | `localhost` | API | Base domain used when project domain is omitted. |
-| `DEPLOYMENT_PUBLIC_PORT` | `80` locally, `8081` in Compose | API | Port appended to Caddy project URLs when not 80. |
-| `SSL_POLL_INTERVAL_MS` | `5000` | API | Delay between HTTPS checks. |
-| `SSL_MAX_ATTEMPTS` | `24` | API | Max HTTPS checks before SSL failure. |
-| `DNS_TIMEOUT_MS` | `5000` | API | DNS lookup timeout. |
-| `VITE_API_URL` | empty | Web | Optional API URL compiled into the web app. When empty, the browser uses the current hostname on port `3001`. |
-| `WORKER_INTERVAL_MS` | `10000` | Worker | Heartbeat interval. |
-| `LOG_LEVEL` | `info` | Shared logger | Use `debug` for debug logging. |
-| `NODE_ENV` | none | Shared logger, runtime | Production logger defaults to JSON. |
+| Variable                              | Default                                                          | Used by                | Purpose                                                                                                                          |
+| ------------------------------------- | ---------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                        | none                                                             | API, Compose           | PostgreSQL connection string. Required for API database access.                                                                  |
+| `API_HOST`                            | `0.0.0.0`                                                        | API                    | Express bind host.                                                                                                               |
+| `API_PORT`                            | `3001`                                                           | API                    | Express port.                                                                                                                    |
+| `CORS_ORIGINS`                        | empty                                                            | API                    | Optional comma-separated browser origins allowed to send credentialed API requests. Same-host origins are allowed automatically. |
+| `AUTH_SESSION_DAYS`                   | `7`                                                              | API                    | Number of days before auth sessions expire.                                                                                      |
+| `ADMIN_EMAIL`                         | `admin@example.com`                                              | Caddy                  | Email for Caddy ACME config.                                                                                                     |
+| `CADDY_HTTP_PORT`                     | `8081` in Compose                                                | Compose                | Host HTTP port mapped to Caddy port 80.                                                                                          |
+| `CADDY_HTTPS_PORT`                    | `8443` in Compose                                                | Compose                | Host HTTPS port mapped to Caddy port 443.                                                                                        |
+| `SERVER_PUBLIC_IP`                    | empty                                                            | API domain checks      | Expected public IP. If empty, API fetches it.                                                                                    |
+| `PUBLIC_IP_LOOKUP_URL`                | `https://api.ipify.org`                                          | API domain checks      | URL used to discover public IP.                                                                                                  |
+| `CADDY_SITES_DIR`                     | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API                    | Directory where generated `.caddy` files are written.                                                                            |
+| `CADDY_CONTAINER_NAME`                | `glide-caddy`                                                    | API                    | Container name used for `docker exec` reloads.                                                                                   |
+| `CADDY_CONFIG_PATH`                   | `/etc/caddy/Caddyfile`                                           | API                    | Caddy config path inside Caddy container.                                                                                        |
+| `DEPLOYMENT_REPOS_DIR`                | `storage/repos`                                                  | API                    | Configured but not central to current Docker volume deployment flow.                                                             |
+| `DEPLOYMENT_DOCKER_NETWORK`           | `glide_default`                                                  | API                    | Configured but not currently used by deployment service.                                                                         |
+| `DEPLOYMENT_NODE_IMAGE`               | `node:22-alpine`                                                 | Worker                 | Docker image used to clone, build, and run apps.                                                                                 |
+| `DEPLOYMENT_HOST_PORT_START`          | `3001`                                                           | Worker                 | First host port to try for deployed apps.                                                                                        |
+| `DEPLOYMENT_BASE_DOMAIN`              | `localhost`                                                      | API                    | Base domain used when project domain is omitted.                                                                                 |
+| `DEPLOYMENT_PUBLIC_PORT`              | `80` locally, `8081` in Compose                                  | API                    | Port appended to Caddy project URLs when not 80.                                                                                 |
+| `WORKER_HOST`                         | `0.0.0.0`                                                        | Worker                 | Worker bind host.                                                                                                                |
+| `WORKER_PORT`                         | `3002`                                                           | Worker                 | Worker HTTP port for signed API run requests.                                                                                    |
+| `GLIDE_API_URL`                       | `http://localhost:3001`                                          | Worker                 | API base URL used for manifest/status/log callbacks.                                                                             |
+| `GLIDE_WORKER_URL`                    | `http://localhost:3002`                                          | API                    | Worker base URL used for signed run requests.                                                                                    |
+| `GLIDE_WORKER_ID`                     | `worker_local`                                                   | API, worker            | Worker identity included in signed requests and callbacks.                                                                       |
+| `GLIDE_WORKER_SIGNING_SECRET`         | none                                                             | API, worker            | HMAC secret for signed API-to-worker requests. Use a long random value.                                                          |
+| `GLIDE_WORKER_API_TOKEN`              | none                                                             | API, worker            | Bearer token used by the worker when calling API worker endpoints.                                                               |
+| `GLIDE_WORKER_REQUEST_TIMEOUT_MS`     | `5000`                                                           | API                    | Timeout for API-to-worker run requests.                                                                                          |
+| `GLIDE_WORKER_API_REQUEST_TIMEOUT_MS` | `5000`                                                           | Worker                 | Timeout for worker-to-API manifest/status/log requests.                                                                          |
+| `SSL_POLL_INTERVAL_MS`                | `5000`                                                           | API                    | Delay between HTTPS checks.                                                                                                      |
+| `SSL_MAX_ATTEMPTS`                    | `24`                                                             | API                    | Max HTTPS checks before SSL failure.                                                                                             |
+| `DNS_TIMEOUT_MS`                      | `5000`                                                           | API                    | DNS lookup timeout.                                                                                                              |
+| `VITE_API_URL`                        | empty                                                            | Web                    | Optional API URL compiled into the web app. When empty, the browser uses the current hostname on port `3001`.                    |
+| `LOG_LEVEL`                           | `info`                                                           | Shared logger          | Use `debug` for debug logging.                                                                                                   |
+| `NODE_ENV`                            | none                                                             | Shared logger, runtime | Production logger defaults to JSON.                                                                                              |
 
 ## 8. Commands
 
@@ -772,8 +778,8 @@ Compose services:
 
 - `postgres`: PostgreSQL 17 Alpine, database/user/password all `glide`.
 - `caddy`: Caddy 2.8 Alpine, container name `glide-caddy`, imports generated site configs.
-- `api`: builds from `infra/docker/api.Dockerfile`, mounts Docker socket and storage dirs, depends on PostgreSQL and Caddy.
-- `worker`: builds from `infra/docker/worker.Dockerfile`, depends on PostgreSQL.
+- `api`: builds from `infra/docker/api.Dockerfile`, mounts Docker socket and storage dirs, depends on PostgreSQL, Caddy, and worker.
+- `worker`: builds from `infra/docker/worker.Dockerfile`, listens on port `3002`, and mounts the Docker socket for deployment execution.
 - `web`: builds static Vite output and serves it with Nginx on host port `5173`.
 
 Default local URLs:
@@ -903,13 +909,13 @@ These are not criticisms; they are useful facts for future work.
 
 Use this map when adding features:
 
-| Task | Start here |
-| --- | --- |
-| Add an API endpoint | Add route/controller/service/repository code inside the owning module in `apps/api/src/modules`. |
-| Add a project field | Update Prisma schema, startup schema SQL, project types, validation, repository SQL, service mappers, shared types, and web UI if visible. |
-| Add a deployment status | Update `packages/shared`, Prisma enum, startup SQL enum, backend flow, and frontend labels/styles. |
-| Change deployment behavior | `apps/api/src/modules/project/docker-deployment.service.ts` and `project.service.ts`. |
-| Change domain provisioning | `apps/api/src/modules/domain/domain-provisioning.worker.ts`, `dns.service.ts`, `ssl-monitor.worker.ts`, and `caddy.service.ts`. |
-| Change dashboard behavior | `apps/web/src/app.tsx` and `apps/web/src/styles.css`. |
-| Change logging | `packages/shared/src/logger.ts` and API logger config. |
-| Change container setup | `docker-compose.yml` and files in `infra/docker`. |
+| Task                       | Start here                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Add an API endpoint        | Add route/controller/service/repository code inside the owning module in `apps/api/src/modules`.                                           |
+| Add a project field        | Update Prisma schema, startup schema SQL, project types, validation, repository SQL, service mappers, shared types, and web UI if visible. |
+| Add a deployment status    | Update `packages/shared`, Prisma enum, startup SQL enum, backend flow, and frontend labels/styles.                                         |
+| Change deployment behavior | `apps/api/src/modules/project/docker-deployment.service.ts` and `project.service.ts`.                                                      |
+| Change domain provisioning | `apps/api/src/modules/domain/domain-provisioning.worker.ts`, `dns.service.ts`, `ssl-monitor.worker.ts`, and `caddy.service.ts`.            |
+| Change dashboard behavior  | `apps/web/src/app.tsx` and `apps/web/src/styles.css`.                                                                                      |
+| Change logging             | `packages/shared/src/logger.ts` and API logger config.                                                                                     |
+| Change container setup     | `docker-compose.yml` and files in `infra/docker`.                                                                                          |

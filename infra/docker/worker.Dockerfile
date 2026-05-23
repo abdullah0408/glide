@@ -37,13 +37,18 @@ RUN pnpm install --prod --frozen-lockfile
 
 FROM base AS runner
 
+RUN apk add --no-cache docker-cli
+
 ENV NODE_ENV="production"
-ENV WORKER_INTERVAL_MS="10000"
+ENV WORKER_HOST="0.0.0.0"
+ENV WORKER_PORT="3002"
 
 COPY --from=prod-deps /app /app
 COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/apps/worker/dist apps/worker/dist
 
 WORKDIR /app/apps/worker
+
+EXPOSE 3002
 
 CMD ["node", "dist/index.js"]

@@ -1,0 +1,102 @@
+import type { DeploymentStatus } from "@glide/shared";
+import { env } from "./config.js";
+
+type ApiResponse<T> = {
+  success: boolean;
+  data: T;
+};
+
+export type JobManifest = {
+  id: string;
+  projectId: string;
+  repositoryUrl: string;
+  rootDirectory: string;
+  buildCommand: string;
+  startCommand: string;
+  environmentVariables: string;
+  port: number;
+};
+
+export type JobStatusPayload = {
+  status: DeploymentStatus;
+  commitSha?: string;
+  imageTag?: string;
+  containerName?: string;
+  hostPort?: number;
+  error?: string;
+  finished?: boolean;
+};
+
+function workerApiUrl(path: string): string {
+  const base = env.apiUrl.replace(/\/+$/, "");
+  const apiBase = base.endsWith("/api") ? base : `${base}/api`;
+
+  return `${apiBase}/worker${path}`;
+}
+
+async function requestApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!env.workerApiToken) {
+    throw new Error("GLIDE_WORKER_API_TOKEN is required");
+  }
+
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${env.workerApiToken}`);
+  headers.set("X-Glide-Worker-Id", env.workerId);
+
+  const response = await fetch(workerApiUrl(path), {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(env.workerApiRequestTimeoutMs),
+  });
+
+  if (!response.ok) {
+    const details = await response.text().catch(() => "");
+    throw new Error(
+      `Worker API request failed: ${response.status}${
+        details ? ` ${details}` : ""
+      }`,
+    );
+  }
+
+  const payload = (await response.json()) as ApiResponse<T>;
+  return payload.data;
+}
+
+export const apiClient = {
+  fetchJobManifest(jobId: string): Promise<JobManifest> {
+    return requestApi<JobManifest>(`/jobs/${encodeURIComponent(jobId)}`);
+  },
+
+  async updateJobStatus(
+    jobId: string,
+    payload: JobStatusPayload,
+  ): Promise<void> {
+    await requestApi<{ accepted: boolean }>(
+      `/jobs/${encodeURIComponent(jobId)}/status`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async appendJobLog(jobId: string, chunk: string): Promise<void> {
+    if (!chunk) {
+      return;
+    }
+
+    await requestApi<{ accepted: boolean }>(
+      `/jobs/${encodeURIComponent(jobId)}/logs`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ chunk }),
+      },
+    );
+  },
+};

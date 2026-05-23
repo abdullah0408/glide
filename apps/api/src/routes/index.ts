@@ -5,6 +5,7 @@ import { healthController } from "../modules/health/health.controller.js";
 import { healthRoutes } from "../modules/health/health.routes.js";
 import { projectRoutes } from "../modules/project/project.routes.js";
 import { userRoutes } from "../modules/user/user.routes.js";
+import { workerRoutes } from "../modules/worker/worker.routes.js";
 
 export const routes: Router = Router();
 
@@ -14,3 +15,4 @@ routes.use("/health", healthRoutes);
 routes.use("/users", userRoutes);
 routes.use("/domains", domainRoutes);
 routes.use("/projects", projectRoutes);
+routes.use("/worker", workerRoutes);

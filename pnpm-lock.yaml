@@ -97,10 +97,19 @@ importers:
       '@glide/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      dotenv:
+        specifier: ^17.4.2
+        version: 17.4.2
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
     devDependencies:
       '@glide/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.19
