@@ -38,13 +38,14 @@ const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
 It polls projects, domains, and deployment logs every second. The current UI supports:
 
 - Creating a project from a GitHub repository URL.
-- Setting project name, root directory, build command, start command, environment variables, and container port.
-- Viewing counts for projects, running deployments, live deployments, and failed deployments.
+- Setting project name, primary domain, root directory, build command, start command, environment variables, and container port.
+- Adding custom domains as standalone records or assigning them to a project.
+- Assigning multiple custom domains to one project, detaching domains from projects, retrying domain provisioning, and deleting domains.
+- Viewing counts for projects, running deployments, live deployments, failed deployments, domains, assigned domains, and active SSL domains.
 - Viewing latest deployment status and logs.
 - Triggering redeployments.
-- Viewing custom domain and SSL check status.
-
-The web app does not currently expose a form for creating domains, but the API supports domain creation.
+- Deleting projects.
+- Viewing custom domain DNS and SSL check status.
 
 ### API
 
@@ -162,6 +163,7 @@ Fields:
 
 - `id`: string primary key.
 - `domain`: unique hostname.
+- `projectId`: optional foreign key to `Project`. A project can have many custom domain records.
 - `status`: `pending`, `validating_dns`, `generating_ssl`, `active`, `failed`, `domain_not_found`.
 - `sslStatus`: `pending`, `requesting`, `active`, `failed`.
 - `dnsResolved`: boolean.
@@ -201,6 +203,7 @@ Fields:
 - `port`: container port, default `3000`.
 - `domain`: unique domain. If omitted, generated from project name and `DEPLOYMENT_BASE_DOMAIN`.
 - `deployments`: relation to deployments.
+- `domains`: custom domain records assigned to the project.
 - `createdAt`, `updatedAt`: timestamps.
 
 ### Deployment
@@ -484,6 +487,16 @@ Responses:
 - `400`: missing project id.
 - `404`: project not found.
 
+#### `DELETE /api/projects/:id`
+
+Deletes a project. Deployment rows are removed by the database cascade. Custom domain records assigned to the project are detached and become standalone domain records. The API also best-effort removes the runtime container and Docker volumes labeled for that project.
+
+Responses:
+
+- `200`: project deleted.
+- `400`: missing project id.
+- `404`: project not found.
+
 #### `GET /api/projects/:id/deployments`
 
 Returns all deployments for a project ordered newest first.
@@ -541,9 +554,12 @@ Request body:
 
 ```json
 {
-  "domain": "app.example.com"
+  "domain": "app.example.com",
+  "projectId": "project_..."
 }
 ```
+
+`projectId` is optional. When provided, the domain is assigned to that project. Multiple domain records can point to the same project.
 
 Validation:
 
@@ -561,6 +577,7 @@ Responses:
 - `401`: missing or invalid session.
 - `403`: untrusted request origin.
 - `409`: domain already exists.
+- `404`: project id was provided but no matching project exists.
 
 #### `GET /api/domains`
 
@@ -577,6 +594,26 @@ Responses:
 - `401`: missing or invalid session.
 - `404`: domain not found.
 
+#### `PATCH /api/domains/:id`
+
+Assigns a domain to a project or detaches it from any project.
+
+Request body:
+
+```json
+{
+  "projectId": "project_..."
+}
+```
+
+Use `null` or an empty string to detach the domain.
+
+Responses:
+
+- `200`: domain updated.
+- `400`: missing id or validation error.
+- `404`: domain or project not found.
+
 #### `POST /api/domains/:id/retry`
 
 Resets a domain to pending state and starts provisioning again.
@@ -592,6 +629,16 @@ Reset behavior:
 Responses:
 
 - `200`: reset and retry started.
+- `400`: missing id.
+- `404`: domain not found.
+
+#### `DELETE /api/domains/:id`
+
+Deletes a domain record. If a generated Caddy site config exists for the domain, the API removes it and reloads Caddy best-effort.
+
+Responses:
+
+- `200`: domain deleted.
 - `400`: missing id.
 - `404`: domain not found.
 

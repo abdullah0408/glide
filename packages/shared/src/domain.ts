@@ -4,7 +4,7 @@ export const DOMAIN_STATUSES = [
   "generating_ssl",
   "active",
   "failed",
-  "domain_not_found"
+  "domain_not_found",
 ] as const;
 
 export type DomainStatus = (typeof DOMAIN_STATUSES)[number];
@@ -13,7 +13,7 @@ export const SSL_STATUSES = [
   "pending",
   "requesting",
   "active",
-  "failed"
+  "failed",
 ] as const;
 
 export type SslStatus = (typeof SSL_STATUSES)[number];
@@ -21,6 +21,8 @@ export type SslStatus = (typeof SSL_STATUSES)[number];
 export type Domain = {
   id: string;
   domain: string;
+  projectId: string | null;
+  projectName: string | null;
   status: DomainStatus;
   sslStatus: SslStatus;
   dnsResolved: boolean;

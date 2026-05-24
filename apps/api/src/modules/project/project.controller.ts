@@ -10,6 +10,7 @@ type ProjectController = {
   deploy: RequestHandler;
   getDeployments: RequestHandler;
   getDeployment: RequestHandler;
+  remove: RequestHandler;
 };
 
 export const projectController: ProjectController = {
@@ -17,7 +18,7 @@ export const projectController: ProjectController = {
     try {
       const validation = validateCreateProject(
         request.body,
-        env.deploymentBaseDomain
+        env.deploymentBaseDomain,
       );
 
       if (!validation.success) {
@@ -105,5 +106,27 @@ export const projectController: ProjectController = {
     } catch (error) {
       next(error);
     }
-  }
+  },
+
+  remove: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const project = await projectService.deleteProject(id);
+
+      if (!project) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, project);
+    } catch (error) {
+      next(error);
+    }
+  },
 };

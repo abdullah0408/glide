@@ -68,6 +68,9 @@ model Domain {
   id     String @id @default(cuid())
   domain String @unique
 
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
   status         DomainStatus @default(pending)
   sslStatus      SslStatus    @default(pending)
   dnsResolved    Boolean      @default(false)
@@ -76,6 +79,8 @@ model Domain {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([projectId])
 }
 
 model Project {
@@ -91,6 +96,7 @@ model Project {
   domain               String @unique
 
   deployments Deployment[]
+  domains     Domain[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

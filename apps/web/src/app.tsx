@@ -4,6 +4,7 @@ import type {
   Domain,
   DomainStatus,
   Project,
+  SslStatus,
 } from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
@@ -50,6 +51,13 @@ const STATUS_LABELS: Record<DomainStatus, string> = {
   active: "Active",
   failed: "Failed",
   domain_not_found: "DNS not found",
+};
+
+const SSL_LABELS: Record<SslStatus, string> = {
+  pending: "Pending",
+  requesting: "Requesting",
+  active: "Active",
+  failed: "Failed",
 };
 
 const DEPLOYMENT_LABELS: Record<DeploymentStatus, string> = {
@@ -117,6 +125,18 @@ function inferName(repositoryUrl: string): string {
   return repo ? repo.replace(/[^A-Za-z0-9_.-]+/g, "-") : "";
 }
 
+function displayUrl(value: string): string {
+  return value.replace(/^https?:\/\//, "");
+}
+
+function booleanLabel(value: boolean): string {
+  return value ? "Yes" : "No";
+}
+
+function projectDomainLabel(project: Project): string {
+  return project.domain || displayUrl(project.url);
+}
+
 export function App() {
   const [authScreen, setAuthScreen] = useState<AuthScreen>("checking");
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -128,12 +148,19 @@ export function App() {
     Record<string, Deployment>
   >({});
   const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmittingProject, setIsSubmittingProject] = useState(false);
+  const [isSubmittingDomain, setIsSubmittingDomain] = useState(false);
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [deployingProjectId, setDeployingProjectId] = useState<string | null>(
     null,
   );
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(
+    null,
+  );
+  const [retryingDomainId, setRetryingDomainId] = useState<string | null>(null);
+  const [updatingDomainId, setUpdatingDomainId] = useState<string | null>(null);
+  const [deletingDomainId, setDeletingDomainId] = useState<string | null>(null);
   const [setupForm, setSetupForm] = useState({
     name: "",
     email: "",
@@ -149,7 +176,7 @@ export function App() {
     newPassword: "",
     confirmPassword: "",
   });
-  const [form, setForm] = useState({
+  const [projectForm, setProjectForm] = useState({
     name: "",
     repositoryUrl: "",
     rootDirectory: ".",
@@ -157,6 +184,11 @@ export function App() {
     startCommand: "npm run start",
     environmentVariables: "",
     port: "3000",
+    domain: "",
+  });
+  const [domainForm, setDomainForm] = useState({
+    domain: "",
+    projectId: "",
   });
 
   async function loadAuthStatus() {
@@ -329,9 +361,32 @@ export function App() {
       ).length,
     [projects],
   );
+  const activeDomainsCount = useMemo(
+    () => domains.filter((domain) => domain.status === "active").length,
+    [domains],
+  );
+  const attachedDomainsCount = useMemo(
+    () => domains.filter((domain) => Boolean(domain.projectId)).length,
+    [domains],
+  );
+  const domainsByProjectId = useMemo(() => {
+    const grouped = new Map<string, Domain[]>();
 
-  function updateField(field: keyof typeof form, value: string) {
-    setForm((current) => ({
+    for (const domain of domains) {
+      if (!domain.projectId) {
+        continue;
+      }
+
+      const projectDomains = grouped.get(domain.projectId) ?? [];
+      projectDomains.push(domain);
+      grouped.set(domain.projectId, projectDomains);
+    }
+
+    return grouped;
+  }, [domains]);
+
+  function updateProjectField(field: keyof typeof projectForm, value: string) {
+    setProjectForm((current) => ({
       ...current,
       [field]: value,
       name:
@@ -490,7 +545,7 @@ export function App() {
 
   async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setIsSubmitting(true);
+    setIsSubmittingProject(true);
     setMessage("");
 
     try {
@@ -499,8 +554,9 @@ export function App() {
       >("/api/projects", {
         method: "POST",
         body: JSON.stringify({
-          ...form,
-          port: Number(form.port),
+          ...projectForm,
+          domain: projectForm.domain.trim() || undefined,
+          port: Number(projectForm.port),
         }),
       });
 
@@ -510,7 +566,7 @@ export function App() {
       }
 
       setMessage(`${payload.data.name} deployment started.`);
-      setForm({
+      setProjectForm({
         name: "",
         repositoryUrl: "",
         rootDirectory: ".",
@@ -518,12 +574,47 @@ export function App() {
         startCommand: "npm run start",
         environmentVariables: "",
         port: "3000",
+        domain: "",
       });
       await loadData({ silent: true });
     } catch {
       setMessage("Unable to reach the API.");
     } finally {
-      setIsSubmitting(false);
+      setIsSubmittingProject(false);
+    }
+  }
+
+  async function handleCreateDomain(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSubmittingDomain(true);
+    setMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Domain> | ApiError
+      >("/api/domains", {
+        method: "POST",
+        body: JSON.stringify({
+          domain: domainForm.domain,
+          projectId: domainForm.projectId || null,
+        }),
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to add domain"));
+        return;
+      }
+
+      setMessage(`${payload.data.domain} provisioning started.`);
+      setDomainForm({
+        domain: "",
+        projectId: domainForm.projectId,
+      });
+      await loadData({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setIsSubmittingDomain(false);
     }
   }
 
@@ -549,6 +640,128 @@ export function App() {
       setMessage("Unable to reach the API.");
     } finally {
       setDeployingProjectId(null);
+    }
+  }
+
+  async function handleDeleteProject(project: Project) {
+    const confirmed = window.confirm(`Delete project "${project.name}"?`);
+
+    if (!confirmed) {
+      return;
+    }
+
+    setDeletingProjectId(project.id);
+    setMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Project> | ApiError
+      >(`/api/projects/${project.id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to delete project"));
+        return;
+      }
+
+      setMessage(`${project.name} deleted.`);
+      await loadData({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setDeletingProjectId(null);
+    }
+  }
+
+  async function handleAssignDomain(domain: Domain, projectId: string) {
+    setUpdatingDomainId(domain.id);
+    setMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Domain> | ApiError
+      >(`/api/domains/${domain.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          projectId: projectId || null,
+        }),
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to update domain"));
+        return;
+      }
+
+      setMessage(
+        projectId
+          ? `${domain.domain} assigned to ${
+              projects.find((project) => project.id === projectId)?.name ??
+              "project"
+            }.`
+          : `${domain.domain} detached.`,
+      );
+      await loadData({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setUpdatingDomainId(null);
+    }
+  }
+
+  async function handleRetryDomain(domain: Domain) {
+    setRetryingDomainId(domain.id);
+    setMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Domain> | ApiError
+      >(`/api/domains/${domain.id}/retry`, {
+        method: "POST",
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to retry domain"));
+        return;
+      }
+
+      setMessage(`${domain.domain} provisioning restarted.`);
+      await loadData({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setRetryingDomainId(null);
+    }
+  }
+
+  async function handleDeleteDomain(domain: Domain) {
+    const confirmed = window.confirm(`Delete domain "${domain.domain}"?`);
+
+    if (!confirmed) {
+      return;
+    }
+
+    setDeletingDomainId(domain.id);
+    setMessage("");
+
+    try {
+      const { response, payload } = await apiRequest<
+        ApiSuccess<Domain> | ApiError
+      >(`/api/domains/${domain.id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok || !("data" in payload)) {
+        setMessage(getErrorMessage(payload, "Unable to delete domain"));
+        return;
+      }
+
+      setMessage(`${domain.domain} deleted.`);
+      await loadData({ silent: true });
+    } catch {
+      setMessage("Unable to reach the API.");
+    } finally {
+      setDeletingDomainId(null);
     }
   }
 
@@ -707,8 +920,8 @@ export function App() {
       <section className="workspace">
         <header className="topbar">
           <div>
-            <p className="eyebrow">Glide deployments</p>
-            <h1>Ship a Next.js app</h1>
+            <p className="eyebrow">Glide</p>
+            <h1>Deployment console</h1>
           </div>
 
           <div className="account-actions">
@@ -736,7 +949,7 @@ export function App() {
           </div>
         </header>
 
-        <section className="metrics" aria-label="Project deployment totals">
+        <section className="metrics" aria-label="Deployment totals">
           <div>
             <span>Projects</span>
             <strong>{projects.length}</strong>
@@ -752,6 +965,22 @@ export function App() {
           <div>
             <span>Failed</span>
             <strong>{failedCount}</strong>
+          </div>
+          <div>
+            <span>Domains</span>
+            <strong>{domains.length}</strong>
+          </div>
+          <div>
+            <span>Assigned</span>
+            <strong>{attachedDomainsCount}</strong>
+          </div>
+          <div>
+            <span>SSL active</span>
+            <strong>{activeDomainsCount}</strong>
+          </div>
+          <div>
+            <span>Unassigned</span>
+            <strong>{domains.length - attachedDomainsCount}</strong>
           </div>
         </section>
 
@@ -822,170 +1051,280 @@ export function App() {
           </form>
         </section>
 
-        <form className="deploy-form" onSubmit={handleCreateProject}>
-          <label className="wide-field">
-            Repository URL
-            <input
-              value={form.repositoryUrl}
-              onChange={(event) =>
-                updateField("repositoryUrl", event.target.value)
+        <section className="creation-grid" aria-label="Create resources">
+          <form className="deploy-form" onSubmit={handleCreateProject}>
+            <div className="form-heading">
+              <p className="eyebrow">New project</p>
+              <h2>Repository</h2>
+            </div>
+
+            <label className="wide-field">
+              Repository URL
+              <input
+                value={projectForm.repositoryUrl}
+                onChange={(event) =>
+                  updateProjectField("repositoryUrl", event.target.value)
+                }
+                placeholder="https://github.com/acme/next-app"
+              />
+            </label>
+
+            <label>
+              Project name
+              <input
+                value={projectForm.name}
+                onChange={(event) =>
+                  updateProjectField("name", event.target.value)
+                }
+                placeholder="next-app"
+              />
+            </label>
+
+            <label>
+              Primary domain
+              <input
+                value={projectForm.domain}
+                onChange={(event) =>
+                  updateProjectField("domain", event.target.value)
+                }
+                placeholder="app.example.com"
+              />
+            </label>
+
+            <label>
+              Root directory
+              <input
+                value={projectForm.rootDirectory}
+                onChange={(event) =>
+                  updateProjectField("rootDirectory", event.target.value)
+                }
+                placeholder="apps/web"
+              />
+            </label>
+
+            <label>
+              Build command
+              <input
+                value={projectForm.buildCommand}
+                onChange={(event) =>
+                  updateProjectField("buildCommand", event.target.value)
+                }
+              />
+            </label>
+
+            <label>
+              Run command
+              <input
+                value={projectForm.startCommand}
+                onChange={(event) =>
+                  updateProjectField("startCommand", event.target.value)
+                }
+              />
+            </label>
+
+            <label>
+              Container port
+              <input
+                value={projectForm.port}
+                inputMode="numeric"
+                onChange={(event) =>
+                  updateProjectField("port", event.target.value)
+                }
+              />
+            </label>
+
+            <label className="wide-field">
+              Environment variables
+              <textarea
+                value={projectForm.environmentVariables}
+                onChange={(event) =>
+                  updateProjectField("environmentVariables", event.target.value)
+                }
+                placeholder={
+                  "NEXT_PUBLIC_API_URL=https://example.com\nNODE_ENV=production"
+                }
+              />
+            </label>
+
+            <button
+              className="primary-button wide-button"
+              type="submit"
+              disabled={
+                isSubmittingProject ||
+                !projectForm.repositoryUrl.trim() ||
+                !projectForm.name.trim() ||
+                !projectForm.buildCommand.trim() ||
+                !projectForm.startCommand.trim() ||
+                !projectForm.port.trim()
               }
-              placeholder="https://github.com/acme/next-app"
-            />
-          </label>
+            >
+              {isSubmittingProject ? "Deploying" : "Create and deploy"}
+            </button>
+          </form>
 
-          <label>
-            Project name
-            <input
-              value={form.name}
-              onChange={(event) => updateField("name", event.target.value)}
-              placeholder="next-app"
-            />
-          </label>
+          <form className="domain-form" onSubmit={handleCreateDomain}>
+            <div className="form-heading">
+              <p className="eyebrow">New domain</p>
+              <h2>Custom hostname</h2>
+            </div>
 
-          <label>
-            Root directory
-            <input
-              value={form.rootDirectory}
-              onChange={(event) =>
-                updateField("rootDirectory", event.target.value)
-              }
-              placeholder="apps/web"
-            />
-          </label>
+            <label>
+              Domain
+              <input
+                value={domainForm.domain}
+                onChange={(event) =>
+                  setDomainForm((current) => ({
+                    ...current,
+                    domain: event.target.value,
+                  }))
+                }
+                placeholder="www.example.com"
+              />
+            </label>
 
-          <label>
-            Build command
-            <input
-              value={form.buildCommand}
-              onChange={(event) =>
-                updateField("buildCommand", event.target.value)
-              }
-            />
-          </label>
+            <label>
+              Project
+              <select
+                value={domainForm.projectId}
+                onChange={(event) =>
+                  setDomainForm((current) => ({
+                    ...current,
+                    projectId: event.target.value,
+                  }))
+                }
+              >
+                <option value="">Unassigned</option>
+                {projects.map((project) => (
+                  <option value={project.id} key={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <label>
-            Run command
-            <input
-              value={form.startCommand}
-              onChange={(event) =>
-                updateField("startCommand", event.target.value)
-              }
-            />
-          </label>
-
-          <label>
-            Container port
-            <input
-              value={form.port}
-              inputMode="numeric"
-              onChange={(event) => updateField("port", event.target.value)}
-            />
-          </label>
-
-          <label className="wide-field">
-            Environment variables
-            <textarea
-              value={form.environmentVariables}
-              onChange={(event) =>
-                updateField("environmentVariables", event.target.value)
-              }
-              placeholder={
-                "NEXT_PUBLIC_API_URL=https://example.com\nNODE_ENV=production"
-              }
-            />
-          </label>
-
-          <button
-            className="primary-button wide-button"
-            type="submit"
-            disabled={
-              isSubmitting ||
-              !form.repositoryUrl.trim() ||
-              !form.name.trim() ||
-              !form.buildCommand.trim() ||
-              !form.startCommand.trim() ||
-              !form.port.trim()
-            }
-          >
-            {isSubmitting ? "Deploying" : "Deploy"}
-          </button>
-        </form>
+            <button
+              className="primary-button"
+              type="submit"
+              disabled={isSubmittingDomain || !domainForm.domain.trim()}
+            >
+              {isSubmittingDomain ? "Adding" : "Add domain"}
+            </button>
+          </form>
+        </section>
 
         {message ? <p className="message">{message}</p> : null}
 
-        <section className="project-list" aria-label="Projects">
-          {isLoading && projects.length === 0 ? (
-            <p className="empty-state">Loading projects.</p>
-          ) : null}
+        <section aria-label="Projects">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Projects</p>
+              <h2>Deployments</h2>
+            </div>
+          </div>
 
-          {!isLoading && projects.length === 0 ? (
-            <p className="empty-state">No projects deployed yet.</p>
-          ) : null}
+          <div className="project-list">
+            {isLoading && projects.length === 0 ? (
+              <p className="empty-state">Loading projects.</p>
+            ) : null}
 
-          {projects.map((project) => {
-            const deployment = project.latestDeployment;
-            const deploymentLog = deployment
-              ? deploymentLogs[deployment.id]
-              : null;
-            const status = deployment?.status ?? "queued";
+            {!isLoading && projects.length === 0 ? (
+              <p className="empty-state">No projects deployed yet.</p>
+            ) : null}
 
-            return (
-              <article className="project-row" key={project.id}>
-                <div className="project-main">
-                  <div>
-                    <strong>{project.name}</strong>
-                    <span>{project.repositoryUrl}</span>
+            {projects.map((project) => {
+              const deployment = project.latestDeployment;
+              const deploymentLog = deployment
+                ? deploymentLogs[deployment.id]
+                : null;
+              const status = deployment?.status ?? "queued";
+              const attachedDomains = domainsByProjectId.get(project.id) ?? [];
+
+              return (
+                <article className="project-row" key={project.id}>
+                  <div className="project-main">
+                    <div>
+                      <strong>{project.name}</strong>
+                      <span>{project.repositoryUrl}</span>
+                    </div>
+                    <a href={project.url} target="_blank" rel="noreferrer">
+                      {displayUrl(project.url)}
+                    </a>
                   </div>
-                  <a href={project.url} target="_blank" rel="noreferrer">
-                    {project.url.replace(/^https?:\/\//, "")}
-                  </a>
-                </div>
 
-                <div className="project-meta">
-                  <span className={`deploy-pill deploy-${status}`}>
-                    {DEPLOYMENT_LABELS[status]}
-                  </span>
-                  <span>{project.rootDirectory}</span>
-                  <span>
-                    {deployment?.hostPort
-                      ? `:${deployment.hostPort} -> :${project.port}`
-                      : `container :${project.port}`}
-                  </span>
-                  <span>
-                    {deployment
-                      ? formatDate(deployment.updatedAt)
-                      : "Not deployed"}
-                  </span>
-                </div>
+                  <div className="project-meta">
+                    <span className={`deploy-pill deploy-${status}`}>
+                      {DEPLOYMENT_LABELS[status]}
+                    </span>
+                    <span>Root {project.rootDirectory}</span>
+                    <span>
+                      {deployment?.hostPort
+                        ? `:${deployment.hostPort} -> :${project.port}`
+                        : `container :${project.port}`}
+                    </span>
+                    <span>
+                      {deployment
+                        ? formatDate(deployment.updatedAt)
+                        : "Not deployed"}
+                    </span>
+                  </div>
 
-                {deployment?.error ? (
-                  <p className="row-error">{deployment.error}</p>
-                ) : null}
+                  <div className="project-domains">
+                    <span className="domain-chip primary-domain">
+                      {projectDomainLabel(project)}
+                    </span>
+                    {attachedDomains.map((domain) => (
+                      <span className="domain-chip" key={domain.id}>
+                        {domain.domain}
+                      </span>
+                    ))}
+                    {attachedDomains.length === 0 ? (
+                      <span className="muted-chip">No extra domains</span>
+                    ) : null}
+                  </div>
 
-                {deployment ? (
-                  <pre className="deployment-log" aria-label="Deployment log">
-                    {deploymentLog?.logs || "Waiting for deployment logs..."}
-                  </pre>
-                ) : null}
+                  {deployment?.error ? (
+                    <p className="row-error">{deployment.error}</p>
+                  ) : null}
 
-                <button
-                  className="secondary-button compact"
-                  type="button"
-                  onClick={() => void handleDeploy(project.id)}
-                  disabled={deployingProjectId === project.id}
-                >
-                  {deployingProjectId === project.id ? "Starting" : "Redeploy"}
-                </button>
-              </article>
-            );
-          })}
+                  {deployment ? (
+                    <pre className="deployment-log" aria-label="Deployment log">
+                      {deploymentLog?.logs || "Waiting for deployment logs..."}
+                    </pre>
+                  ) : null}
+
+                  <div className="row-actions">
+                    <button
+                      className="secondary-button compact"
+                      type="button"
+                      onClick={() => void handleDeploy(project.id)}
+                      disabled={deployingProjectId === project.id}
+                    >
+                      {deployingProjectId === project.id
+                        ? "Starting"
+                        : "Redeploy"}
+                    </button>
+
+                    <button
+                      className="danger-button compact"
+                      type="button"
+                      onClick={() => void handleDeleteProject(project)}
+                      disabled={deletingProjectId === project.id}
+                    >
+                      {deletingProjectId === project.id ? "Deleting" : "Delete"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </section>
 
         <section className="domain-panel" aria-label="Domains">
           <div className="section-heading">
-            <p className="eyebrow">Domains</p>
-            <h2>SSL checks</h2>
+            <div>
+              <p className="eyebrow">Domains</p>
+              <h2>DNS and SSL</h2>
+            </div>
           </div>
 
           <div className="domain-list">
@@ -997,7 +1336,8 @@ export function App() {
               <article className="domain-row" key={domain.id}>
                 <div className="domain-name">
                   <strong>{domain.domain}</strong>
-                  {domain.lastError ? <span>{domain.lastError}</span> : null}
+                  <span>{domain.projectName ?? "Unassigned"}</span>
+                  {domain.lastError ? <em>{domain.lastError}</em> : null}
                 </div>
 
                 <span className={`status-pill status-${domain.status}`}>
@@ -1005,12 +1345,55 @@ export function App() {
                 </span>
 
                 <span className={`ssl-pill ssl-${domain.sslStatus}`}>
-                  {domain.sslStatus}
+                  {SSL_LABELS[domain.sslStatus]}
                 </span>
+
+                <div className="domain-checks">
+                  <span>DNS {booleanLabel(domain.dnsResolved)}</span>
+                  <span>HTTPS {booleanLabel(domain.httpsReachable)}</span>
+                </div>
+
+                <label className="assignment-control">
+                  Project
+                  <select
+                    value={domain.projectId ?? ""}
+                    disabled={updatingDomainId === domain.id}
+                    onChange={(event) =>
+                      void handleAssignDomain(domain, event.target.value)
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {projects.map((project) => (
+                      <option value={project.id} key={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
                 <time dateTime={domain.updatedAt}>
                   {formatDate(domain.updatedAt)}
                 </time>
+
+                <div className="row-actions">
+                  <button
+                    className="secondary-button compact"
+                    type="button"
+                    onClick={() => void handleRetryDomain(domain)}
+                    disabled={retryingDomainId === domain.id}
+                  >
+                    {retryingDomainId === domain.id ? "Retrying" : "Retry"}
+                  </button>
+
+                  <button
+                    className="danger-button compact"
+                    type="button"
+                    onClick={() => void handleDeleteDomain(domain)}
+                    disabled={deletingDomainId === domain.id}
+                  >
+                    {deletingDomainId === domain.id ? "Deleting" : "Delete"}
+                  </button>
+                </div>
               </article>
             ))}
           </div>

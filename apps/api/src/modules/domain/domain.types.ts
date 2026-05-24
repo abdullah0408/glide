@@ -3,6 +3,8 @@ import type { DomainStatus, SslStatus } from "@glide/shared";
 export type DomainRecord = {
   id: string;
   domain: string;
+  projectId: string | null;
+  projectName: string | null;
   status: DomainStatus;
   sslStatus: SslStatus;
   dnsResolved: boolean;
@@ -15,6 +17,8 @@ export type DomainRecord = {
 export type DomainResponse = {
   id: string;
   domain: string;
+  projectId: string | null;
+  projectName: string | null;
   status: DomainStatus;
   sslStatus: SslStatus;
   dnsResolved: boolean;
@@ -26,15 +30,16 @@ export type DomainResponse = {
 
 export type CreateDomainInput = {
   domain: string;
+  projectId: string | null;
+};
+
+export type UpdateDomainInput = {
+  projectId: string | null;
 };
 
 export type DomainProvisioningPatch = Partial<
   Pick<
     DomainRecord,
-    | "status"
-    | "sslStatus"
-    | "dnsResolved"
-    | "httpsReachable"
-    | "lastError"
+    "status" | "sslStatus" | "dnsResolved" | "httpsReachable" | "lastError"
   >
 >;

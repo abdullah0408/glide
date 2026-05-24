@@ -8,22 +8,27 @@ function createDomainId(): string {
 
 const domainSelect = `
   SELECT
-    id,
-    domain,
-    status,
-    "sslStatus",
-    "dnsResolved",
-    "httpsReachable",
-    "lastError",
-    "createdAt",
-    "updatedAt"
-  FROM "Domain"
+    d.id,
+    d.domain,
+    d."projectId",
+    p.name AS "projectName",
+    d.status,
+    d."sslStatus",
+    d."dnsResolved",
+    d."httpsReachable",
+    d."lastError",
+    d."createdAt",
+    d."updatedAt"
+  FROM "Domain" d
+  LEFT JOIN "Project" p ON p.id = d."projectId"
 `;
 
 const domainReturning = `
   RETURNING
     id,
     domain,
+    "projectId",
+    NULL::text AS "projectName",
     status,
     "sslStatus",
     "dnsResolved",
@@ -34,13 +39,17 @@ const domainReturning = `
 `;
 
 export const domainRepository = {
-  async create(domain: string): Promise<DomainRecord> {
+  async create(
+    domain: string,
+    projectId: string | null,
+  ): Promise<DomainRecord> {
     const id = createDomainId();
     const rows = await query<DomainRecord>(
       `
         INSERT INTO "Domain" (
           id,
           domain,
+          "projectId",
           status,
           "sslStatus",
           "dnsResolved",
@@ -52,6 +61,7 @@ export const domainRepository = {
         VALUES (
           $1,
           $2,
+          $3,
           'pending'::"DomainStatus",
           'pending'::"SslStatus",
           false,
@@ -62,7 +72,7 @@ export const domainRepository = {
         )
         ${domainReturning}
       `,
-      [id, domain]
+      [id, domain, projectId],
     );
 
     return rows[0] as DomainRecord;
@@ -72,9 +82,9 @@ export const domainRepository = {
     const rows = await query<DomainRecord>(
       `
         ${domainSelect}
-        WHERE id = $1
+        WHERE d.id = $1
       `,
-      [id]
+      [id],
     );
 
     return rows[0] ?? null;
@@ -84,9 +94,9 @@ export const domainRepository = {
     const rows = await query<DomainRecord>(
       `
         ${domainSelect}
-        WHERE domain = $1
+        WHERE d.domain = $1
       `,
-      [domain]
+      [domain],
     );
 
     return rows[0] ?? null;
@@ -95,8 +105,40 @@ export const domainRepository = {
   findMany(): Promise<DomainRecord[]> {
     return query<DomainRecord>(`
       ${domainSelect}
-      ORDER BY "createdAt" DESC
+      ORDER BY d."createdAt" DESC
     `);
+  },
+
+  async assignProject(
+    id: string,
+    projectId: string | null,
+  ): Promise<DomainRecord | null> {
+    const rows = await query<DomainRecord>(
+      `
+        UPDATE "Domain"
+        SET
+          "projectId" = $2,
+          "updatedAt" = NOW()
+        WHERE id = $1
+        ${domainReturning}
+      `,
+      [id, projectId],
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async delete(id: string): Promise<DomainRecord | null> {
+    const rows = await query<DomainRecord>(
+      `
+        DELETE FROM "Domain"
+        WHERE id = $1
+        ${domainReturning}
+      `,
+      [id],
+    );
+
+    return rows[0] ?? null;
   },
 
   async resetProvisioning(id: string): Promise<DomainRecord | null> {
@@ -113,7 +155,7 @@ export const domainRepository = {
         WHERE id = $1
         ${domainReturning}
       `,
-      [id]
+      [id],
     );
 
     return rows[0] ?? null;
@@ -121,7 +163,7 @@ export const domainRepository = {
 
   async updateProvisioning(
     id: string,
-    patch: DomainProvisioningPatch
+    patch: DomainProvisioningPatch,
   ): Promise<DomainRecord> {
     const rows = await query<DomainRecord>(
       `
@@ -146,8 +188,8 @@ export const domainRepository = {
         patch.dnsResolved ?? null,
         patch.httpsReachable ?? null,
         Object.hasOwn(patch, "lastError"),
-        patch.lastError ?? null
-      ]
+        patch.lastError ?? null,
+      ],
     );
 
     const domain = rows[0];
@@ -157,5 +199,5 @@ export const domainRepository = {
     }
 
     return domain;
-  }
+  },
 };

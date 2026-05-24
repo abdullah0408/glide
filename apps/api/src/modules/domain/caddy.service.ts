@@ -16,8 +16,8 @@ async function runCaddyCommand(args: string[]): Promise<void> {
       "docker",
       ["exec", env.caddyContainerName, "caddy", ...args],
       {
-        timeout: 30000
-      }
+        timeout: 30000,
+      },
     );
 
     if (stdout.trim()) {
@@ -30,7 +30,7 @@ async function runCaddyCommand(args: string[]): Promise<void> {
   } catch (error) {
     logger.error("caddy command failed", {
       args,
-      error
+      error,
     });
 
     throw error instanceof Error
@@ -43,24 +43,31 @@ function domainConfigFilename(domain: string): string {
   return `${normalizeDomain(domain)}.caddy`;
 }
 
+function resolveDomainConfigPath(domain: string): string {
+  const filePath = path.join(env.caddySitesDir, domainConfigFilename(domain));
+  const resolvedSitesDir = path.resolve(env.caddySitesDir);
+  const resolvedFilePath = path.resolve(filePath);
+  const relativePath = path.relative(resolvedSitesDir, resolvedFilePath);
+
+  if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    throw new Error("Resolved Caddy config path escaped sites directory");
+  }
+
+  return resolvedFilePath;
+}
+
 export const caddyService = {
   async writeSiteConfig(domain: string, configBody: string): Promise<string> {
     const normalized = normalizeDomain(domain);
     await fs.mkdir(env.caddySitesDir, { recursive: true });
 
-    const filePath = path.join(env.caddySitesDir, domainConfigFilename(normalized));
-    const resolvedSitesDir = path.resolve(env.caddySitesDir);
-    const resolvedFilePath = path.resolve(filePath);
-
-    if (!resolvedFilePath.startsWith(`${resolvedSitesDir}${path.sep}`)) {
-      throw new Error("Resolved Caddy config path escaped sites directory");
-    }
+    const resolvedFilePath = resolveDomainConfigPath(normalized);
 
     await fs.writeFile(resolvedFilePath, configBody, { mode: 0o600 });
 
     logger.info("generated caddy domain config", {
       domain: normalized,
-      filePath: resolvedFilePath
+      filePath: resolvedFilePath,
     });
 
     return resolvedFilePath;
@@ -68,14 +75,20 @@ export const caddyService = {
 
   generateDomainConfig(domain: string): Promise<string> {
     const normalized = normalizeDomain(domain);
-    return this.writeSiteConfig(normalized, `${normalized} {\n\trespond "SSL Active"\n}\n`);
+    return this.writeSiteConfig(
+      normalized,
+      `${normalized} {\n\trespond "SSL Active"\n}\n`,
+    );
   },
 
-  generateReverseProxyConfig(domain: string, upstream: string): Promise<string> {
+  generateReverseProxyConfig(
+    domain: string,
+    upstream: string,
+  ): Promise<string> {
     const normalized = normalizeDomain(domain);
     return this.writeSiteConfig(
       normalized,
-      `${normalized} {\n\treverse_proxy ${upstream}\n}\n`
+      `${normalized} {\n\treverse_proxy ${upstream}\n}\n`,
     );
   },
 
@@ -99,5 +112,35 @@ export const caddyService = {
     await this.generateReverseProxyConfig(domain, upstream);
     await this.validateConfig();
     await this.reload();
-  }
+  },
+
+  async removeDomain(domain: string): Promise<boolean> {
+    const normalized = normalizeDomain(domain);
+    const resolvedFilePath = resolveDomainConfigPath(normalized);
+
+    try {
+      await fs.rm(resolvedFilePath);
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return false;
+      }
+
+      throw error;
+    }
+
+    logger.info("removed caddy domain config", {
+      domain: normalized,
+      filePath: resolvedFilePath,
+    });
+
+    await this.validateConfig();
+    await this.reload();
+
+    return true;
+  },
 };

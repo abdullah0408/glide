@@ -125,6 +125,28 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    ALTER TABLE "Domain"
+      ADD COLUMN IF NOT EXISTS "projectId" text;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Domain"
+        ADD CONSTRAINT "Domain_projectId_fkey"
+        FOREIGN KEY ("projectId") REFERENCES "Project"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "Domain_projectId_idx"
+    ON "Domain"("projectId");
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS "Deployment" (
       id text PRIMARY KEY,
       "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,

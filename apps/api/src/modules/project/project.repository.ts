@@ -143,6 +143,19 @@ export const projectRepository = {
     `);
   },
 
+  async deleteProject(id: string): Promise<ProjectRecord | null> {
+    const rows = await query<ProjectRecord>(
+      `
+        DELETE FROM "Project"
+        WHERE id = $1
+        ${projectReturning}
+      `,
+      [id],
+    );
+
+    return rows[0] ?? null;
+  },
+
   async createDeployment(projectId: string): Promise<DeploymentRecord> {
     const id = createId("deployment");
     const rows = await query<DeploymentRecord>(

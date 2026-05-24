@@ -1,5 +1,5 @@
 import { domainToASCII } from "node:url";
-import type { CreateDomainInput } from "./domain.types.js";
+import type { CreateDomainInput, UpdateDomainInput } from "./domain.types.js";
 
 const DOMAIN_PATTERN =
   /^(?=.{1,253}$)(?!-)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -13,6 +13,29 @@ type DomainValidationResult =
       success: false;
       error: string;
     };
+
+type UpdateDomainValidationResult =
+  | {
+      success: true;
+      data: UpdateDomainInput;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+function normalizeProjectId(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error("projectId must be a string");
+  }
+
+  const trimmed = value.trim();
+  return trimmed || null;
+}
 
 export function normalizeDomain(input: unknown): string {
   if (typeof input !== "string") {
@@ -51,19 +74,46 @@ export function normalizeDomain(input: unknown): string {
 }
 
 export function validateCreateDomain(body: unknown): DomainValidationResult {
-  const data = body as { domain?: unknown };
+  const data =
+    typeof body === "object" && body !== null
+      ? (body as { domain?: unknown; projectId?: unknown })
+      : {};
 
   try {
     return {
       success: true,
       data: {
-        domain: normalizeDomain(data.domain)
-      }
+        domain: normalizeDomain(data.domain),
+        projectId: normalizeProjectId(data.projectId),
+      },
     };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid domain"
+      error: error instanceof Error ? error.message : "invalid domain",
+    };
+  }
+}
+
+export function validateUpdateDomain(
+  body: unknown,
+): UpdateDomainValidationResult {
+  const data =
+    typeof body === "object" && body !== null
+      ? (body as { projectId?: unknown })
+      : {};
+
+  try {
+    return {
+      success: true,
+      data: {
+        projectId: normalizeProjectId(data.projectId),
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "invalid domain",
     };
   }
 }

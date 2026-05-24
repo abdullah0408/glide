@@ -1,33 +1,72 @@
-import type { DomainRecord, DomainResponse } from "./domain.types.js";
+import { logger } from "../../config/logger.js";
+import { projectRepository } from "../project/project.repository.js";
+import { caddyService } from "./caddy.service.js";
 import { domainProvisioningWorker } from "./domain-provisioning.worker.js";
 import { domainRepository } from "./domain.repository.js";
+import type {
+  CreateDomainInput,
+  DomainRecord,
+  DomainResponse,
+  UpdateDomainInput,
+} from "./domain.types.js";
+
+type DomainMutationResult =
+  | {
+      ok: true;
+      domain: DomainResponse;
+    }
+  | {
+      ok: false;
+      reason: "domain_exists" | "domain_not_found" | "project_not_found";
+    };
 
 function toDomainResponse(domain: DomainRecord): DomainResponse {
   return {
     id: domain.id,
     domain: domain.domain,
+    projectId: domain.projectId,
+    projectName: domain.projectName,
     status: domain.status,
     sslStatus: domain.sslStatus,
     dnsResolved: domain.dnsResolved,
     httpsReachable: domain.httpsReachable,
     lastError: domain.lastError,
     createdAt: domain.createdAt.toISOString(),
-    updatedAt: domain.updatedAt.toISOString()
+    updatedAt: domain.updatedAt.toISOString(),
   };
 }
 
 export const domainService = {
-  async createDomain(domain: string): Promise<DomainResponse | null> {
-    const existingDomain = await domainRepository.findByDomain(domain);
+  async createDomain(input: CreateDomainInput): Promise<DomainMutationResult> {
+    const existingDomain = await domainRepository.findByDomain(input.domain);
 
     if (existingDomain) {
-      return null;
+      return { ok: false, reason: "domain_exists" };
     }
 
-    const createdDomain = await domainRepository.create(domain);
+    const existingProjectDomain = await projectRepository.findProjectByDomain(
+      input.domain,
+    );
+
+    if (existingProjectDomain) {
+      return { ok: false, reason: "domain_exists" };
+    }
+
+    if (input.projectId) {
+      const project = await projectRepository.findProjectById(input.projectId);
+
+      if (!project) {
+        return { ok: false, reason: "project_not_found" };
+      }
+    }
+
+    const createdDomain = await domainRepository.create(
+      input.domain,
+      input.projectId,
+    );
     domainProvisioningWorker.start(createdDomain);
 
-    return toDomainResponse(createdDomain);
+    return { ok: true, domain: toDomainResponse(createdDomain) };
   },
 
   async getDomainStatus(id: string): Promise<DomainResponse | null> {
@@ -40,6 +79,44 @@ export const domainService = {
     return domains.map(toDomainResponse);
   },
 
+  async updateDomain(
+    id: string,
+    input: UpdateDomainInput,
+  ): Promise<DomainMutationResult> {
+    if (input.projectId) {
+      const project = await projectRepository.findProjectById(input.projectId);
+
+      if (!project) {
+        return { ok: false, reason: "project_not_found" };
+      }
+    }
+
+    const domain = await domainRepository.assignProject(id, input.projectId);
+
+    if (!domain) {
+      return { ok: false, reason: "domain_not_found" };
+    }
+
+    return { ok: true, domain: toDomainResponse(domain) };
+  },
+
+  async deleteDomain(id: string): Promise<DomainResponse | null> {
+    const domain = await domainRepository.delete(id);
+
+    if (!domain) {
+      return null;
+    }
+
+    await caddyService.removeDomain(domain.domain).catch((error) => {
+      logger.warn("failed to remove caddy domain config", {
+        domain: domain.domain,
+        error,
+      });
+    });
+
+    return toDomainResponse(domain);
+  },
+
   async retryProvisioning(id: string): Promise<DomainResponse | null> {
     const domain = await domainRepository.resetProvisioning(id);
 
@@ -48,5 +125,5 @@ export const domainService = {
     }
 
     return domain ? toDomainResponse(domain) : null;
-  }
+  },
 };

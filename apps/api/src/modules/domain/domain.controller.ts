@@ -1,13 +1,18 @@
 import type { RequestHandler } from "express";
 import { sendSuccess } from "../../utils/api-response.js";
 import { domainService } from "./domain.service.js";
-import { validateCreateDomain } from "./domain.validation.js";
+import {
+  validateCreateDomain,
+  validateUpdateDomain,
+} from "./domain.validation.js";
 
 type DomainController = {
   create: RequestHandler;
   getAll: RequestHandler;
   getStatus: RequestHandler;
+  update: RequestHandler;
   retry: RequestHandler;
+  remove: RequestHandler;
 };
 
 export const domainController: DomainController = {
@@ -20,16 +25,23 @@ export const domainController: DomainController = {
         return;
       }
 
-      const domain = await domainService.createDomain(validation.data.domain);
+      const result = await domainService.createDomain(validation.data);
 
-      if (!domain) {
+      if (!result.ok) {
+        if (result.reason === "project_not_found") {
+          response.status(404).json({
+            error: "Project not found",
+          });
+          return;
+        }
+
         response.status(409).json({
-          error: "Domain already exists"
+          error: "Domain already exists",
         });
         return;
       }
 
-      sendSuccess(response, domain, 201);
+      sendSuccess(response, result.domain, 201);
     } catch (error) {
       next(error);
     }
@@ -66,6 +78,40 @@ export const domainController: DomainController = {
     }
   },
 
+  update: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const validation = validateUpdateDomain(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await domainService.updateDomain(id, validation.data);
+
+      if (!result.ok) {
+        response.status(404).json({
+          error:
+            result.reason === "project_not_found"
+              ? "Project not found"
+              : "Domain not found",
+        });
+        return;
+      }
+
+      sendSuccess(response, result.domain);
+    } catch (error) {
+      next(error);
+    }
+  },
+
   retry: async (request, response, next) => {
     try {
       const { id } = request.params;
@@ -86,5 +132,27 @@ export const domainController: DomainController = {
     } catch (error) {
       next(error);
     }
-  }
+  },
+
+  remove: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const domain = await domainService.deleteDomain(id);
+
+      if (!domain) {
+        response.status(404).json({ error: "Domain not found" });
+        return;
+      }
+
+      sendSuccess(response, domain);
+    } catch (error) {
+      next(error);
+    }
+  },
 };

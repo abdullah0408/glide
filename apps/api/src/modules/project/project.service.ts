@@ -3,8 +3,12 @@ import type {
   Project,
   ProjectDeploymentSummary,
 } from "@glide/shared";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { caddyService } from "../domain/caddy.service.js";
+import { domainRepository } from "../domain/domain.repository.js";
 import { workerClient } from "../worker/worker-client.js";
 import { projectRepository } from "./project.repository.js";
 import type {
@@ -12,6 +16,8 @@ import type {
   DeploymentRecord,
   ProjectRecord,
 } from "./project.types.js";
+
+const execFileAsync = promisify(execFile);
 
 function caddyUrl(domain: string): string {
   const port =
@@ -21,6 +27,62 @@ function caddyUrl(domain: string): string {
 
 function localhostUrl(hostPort: number | null): string | null {
   return hostPort ? `http://localhost:${hostPort}` : null;
+}
+
+function safeDockerName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
+}
+
+function projectContainerName(projectId: string): string {
+  return `glide-app-${safeDockerName(projectId)}`;
+}
+
+async function cleanupProjectDockerResources(projectId: string): Promise<void> {
+  const containerName = projectContainerName(projectId);
+
+  await execFileAsync("docker", ["rm", "-f", containerName], {
+    timeout: 30000,
+  }).catch((error) => {
+    logger.warn("failed to remove project container", {
+      projectId,
+      containerName,
+      error,
+    });
+  });
+
+  const volumeList = await execFileAsync(
+    "docker",
+    ["volume", "ls", "-q", "--filter", `label=glide.project-id=${projectId}`],
+    {
+      timeout: 30000,
+    },
+  ).catch((error) => {
+    logger.warn("failed to list project volumes", {
+      projectId,
+      error,
+    });
+    return null;
+  });
+
+  const volumeNames =
+    volumeList?.stdout
+      .split("\n")
+      .map((name) => name.trim())
+      .filter(Boolean) ?? [];
+
+  if (volumeNames.length === 0) {
+    return;
+  }
+
+  await execFileAsync("docker", ["volume", "rm", "-f", ...volumeNames], {
+    timeout: 30000,
+  }).catch((error) => {
+    logger.warn("failed to remove project volumes", {
+      projectId,
+      volumeNames,
+      error,
+    });
+  });
 }
 
 function toDeploymentSummary(
@@ -112,9 +174,12 @@ async function failDeployment(
 
 export const projectService = {
   async createProject(input: CreateProjectInput): Promise<Project | null> {
-    const existing = await projectRepository.findProjectByDomain(input.domain);
+    const [existing, existingDomain] = await Promise.all([
+      projectRepository.findProjectByDomain(input.domain),
+      domainRepository.findByDomain(input.domain),
+    ]);
 
-    if (existing) {
+    if (existing || existingDomain) {
       return null;
     }
 
@@ -158,6 +223,35 @@ export const projectService = {
     this.startDeployment(deployment);
 
     return toDeploymentResponse(deployment);
+  },
+
+  async deleteProject(projectId: string): Promise<Project | null> {
+    const [project, latestDeployment] = await Promise.all([
+      projectRepository.findProjectById(projectId),
+      projectRepository.findLatestDeployment(projectId),
+    ]);
+
+    if (!project) {
+      return null;
+    }
+
+    const deleted = await projectRepository.deleteProject(project.id);
+
+    if (!deleted) {
+      return null;
+    }
+
+    await caddyService.removeDomain(deleted.domain).catch((error) => {
+      logger.warn("failed to remove project caddy domain config", {
+        projectId: deleted.id,
+        domain: deleted.domain,
+        error,
+      });
+    });
+
+    await cleanupProjectDockerResources(deleted.id);
+
+    return toProjectResponse(deleted, latestDeployment);
   },
 
   startDeployment(deployment: DeploymentRecord): void {
