@@ -218,6 +218,21 @@ export const projectRepository = {
     return rows[0] ?? null;
   },
 
+  async stopDeploymentsByProject(projectId: string): Promise<void> {
+    await query(
+      `
+        UPDATE "Deployment"
+        SET
+          status = 'stopped'::"DeploymentStatus",
+          "finishedAt" = COALESCE("finishedAt", NOW()),
+          "updatedAt" = NOW()
+        WHERE "projectId" = $1
+          AND status NOT IN ('failed'::"DeploymentStatus", 'stopped'::"DeploymentStatus")
+      `,
+      [projectId],
+    );
+  },
+
   async findLatestDeployments(): Promise<Map<string, DeploymentRecord>> {
     const rows = await query<DeploymentRecord>(`
       SELECT DISTINCT ON ("projectId")

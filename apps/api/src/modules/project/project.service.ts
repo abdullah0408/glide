@@ -40,15 +40,47 @@ function projectContainerName(projectId: string): string {
 async function cleanupProjectDockerResources(projectId: string): Promise<void> {
   const containerName = projectContainerName(projectId);
 
-  await execFileAsync("docker", ["rm", "-f", containerName], {
-    timeout: 30000,
-  }).catch((error) => {
-    logger.warn("failed to remove project container", {
+  const containerNames = new Set<string>();
+  const containerLookups = await Promise.all([
+    execFileAsync(
+      "docker",
+      ["ps", "-aq", "--filter", `name=^/${containerName}$`],
+      {
+        timeout: 30000,
+      },
+    ),
+    execFileAsync(
+      "docker",
+      ["ps", "-aq", "--filter", `label=glide.project-id=${projectId}`],
+      {
+        timeout: 30000,
+      },
+    ),
+  ]).catch((error) => {
+    logger.warn("failed to list project containers", {
       projectId,
-      containerName,
       error,
     });
+    return [];
   });
+
+  containerLookups
+    .flatMap((result) => result.stdout.split("\n"))
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .forEach((name) => containerNames.add(name));
+
+  if (containerNames.size > 0) {
+    await execFileAsync("docker", ["rm", "-f", ...containerNames], {
+      timeout: 30000,
+    }).catch((error) => {
+      logger.warn("failed to remove project containers", {
+        projectId,
+        containerNames: [...containerNames],
+        error,
+      });
+    });
+  }
 
   const volumeList = await execFileAsync(
     "docker",
@@ -235,21 +267,22 @@ export const projectService = {
       return null;
     }
 
+    await projectRepository.stopDeploymentsByProject(project.id);
+    await cleanupProjectDockerResources(project.id);
+
+    await caddyService.removeDomain(project.domain).catch((error) => {
+      logger.warn("failed to remove project caddy domain config", {
+        projectId: project.id,
+        domain: project.domain,
+        error,
+      });
+    });
+
     const deleted = await projectRepository.deleteProject(project.id);
 
     if (!deleted) {
       return null;
     }
-
-    await caddyService.removeDomain(deleted.domain).catch((error) => {
-      logger.warn("failed to remove project caddy domain config", {
-        projectId: deleted.id,
-        domain: deleted.domain,
-        error,
-      });
-    });
-
-    await cleanupProjectDockerResources(deleted.id);
 
     return toProjectResponse(deleted, latestDeployment);
   },

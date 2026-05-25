@@ -27,6 +27,15 @@ export type JobStatusPayload = {
   finished?: boolean;
 };
 
+export class ApiClientError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 function workerApiUrl(path: string): string {
   const base = env.apiUrl.replace(/\/+$/, "");
   const apiBase = base.endsWith("/api") ? base : `${base}/api`;
@@ -51,10 +60,11 @@ async function requestApi<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     const details = await response.text().catch(() => "");
-    throw new Error(
+    throw new ApiClientError(
       `Worker API request failed: ${response.status}${
         details ? ` ${details}` : ""
       }`,
+      response.status,
     );
   }
 

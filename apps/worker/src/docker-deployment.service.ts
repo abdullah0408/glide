@@ -261,6 +261,76 @@ export const dockerDeploymentService = {
     return `glide-builder-${safeDockerName(deploymentId)}`;
   },
 
+  async cleanupProjectResources(projectId: string): Promise<void> {
+    const containerList = await execFileAsync(
+      "docker",
+      ["ps", "-aq", "--filter", `label=glide.project-id=${projectId}`],
+      {
+        maxBuffer,
+        timeout: 30000,
+      },
+    ).catch((error) => {
+      logger.warn("failed to list project containers for cleanup", {
+        projectId,
+        error,
+      });
+      return null;
+    });
+
+    const containerNames =
+      containerList?.stdout
+        .split("\n")
+        .map((name) => name.trim())
+        .filter(Boolean) ?? [];
+
+    if (containerNames.length > 0) {
+      await execFileAsync("docker", ["rm", "-f", ...containerNames], {
+        maxBuffer,
+        timeout: 30000,
+      }).catch((error) => {
+        logger.warn("failed to remove project containers during cleanup", {
+          projectId,
+          containerNames,
+          error,
+        });
+      });
+    }
+
+    const volumeList = await execFileAsync(
+      "docker",
+      ["volume", "ls", "-q", "--filter", `label=glide.project-id=${projectId}`],
+      {
+        maxBuffer,
+        timeout: 30000,
+      },
+    ).catch((error) => {
+      logger.warn("failed to list project volumes for cleanup", {
+        projectId,
+        error,
+      });
+      return null;
+    });
+
+    const volumeNames =
+      volumeList?.stdout
+        .split("\n")
+        .map((name) => name.trim())
+        .filter(Boolean) ?? [];
+
+    if (volumeNames.length > 0) {
+      await execFileAsync("docker", ["volume", "rm", "-f", ...volumeNames], {
+        maxBuffer,
+        timeout: 30000,
+      }).catch((error) => {
+        logger.warn("failed to remove project volumes during cleanup", {
+          projectId,
+          volumeNames,
+          error,
+        });
+      });
+    }
+  },
+
   async cloneRepository(
     job: JobManifest,
     onLog: LogWriter,

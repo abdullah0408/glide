@@ -1,4 +1,5 @@
 import {
+  ApiClientError,
   apiClient,
   type JobManifest,
   type JobStatusPayload,
@@ -10,6 +11,13 @@ const runningJobs = new Set<string>();
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown deployment failure";
+}
+
+function jobWasClosed(error: unknown): boolean {
+  return (
+    error instanceof ApiClientError &&
+    (error.status === 404 || error.status === 409)
+  );
 }
 
 function statusPayload(input: JobStatusPayload): JobStatusPayload {
@@ -105,13 +113,19 @@ export async function runVerifiedJob(jobId: string): Promise<void> {
   }
 
   runningJobs.add(jobId);
+  let job: JobManifest | null = null;
 
   try {
-    const job = await apiClient.fetchJobManifest(jobId);
+    job = await apiClient.fetchJobManifest(jobId);
     await runDeployment(job);
   } catch (error) {
     const message = errorMessage(error);
     logger.error("deployment failed", { jobId, error });
+
+    if (job && jobWasClosed(error)) {
+      await dockerDeploymentService.cleanupProjectResources(job.projectId);
+    }
+
     await apiClient
       .appendJobLog(jobId, `\nDeployment failed: ${message}\n`)
       .catch((logError) => {
