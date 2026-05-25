@@ -447,7 +447,7 @@ Project response:
     "environmentVariables": "",
     "port": 3000,
     "domain": "next-app.localhost",
-    "url": "http://next-app.localhost:8081",
+    "url": "http://next-app.localhost",
     "latestDeployment": {
       "id": "deployment_...",
       "status": "queued",
@@ -752,8 +752,8 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `CORS_ORIGINS`                        | empty                                                            | API                    | Optional comma-separated browser origins allowed to send credentialed API requests. Same-host origins are allowed automatically. |
 | `AUTH_SESSION_DAYS`                   | `7`                                                              | API                    | Number of days before auth sessions expire.                                                                                      |
 | `ADMIN_EMAIL`                         | `admin@example.com`                                              | Caddy                  | Email for Caddy ACME config.                                                                                                     |
-| `CADDY_HTTP_PORT`                     | `8081` in Compose                                                | Compose                | Host HTTP port mapped to Caddy port 80.                                                                                          |
-| `CADDY_HTTPS_PORT`                    | `8443` in Compose                                                | Compose                | Host HTTPS port mapped to Caddy port 443.                                                                                        |
+| `CADDY_HTTP_PORT`                     | `80` in Compose                                                  | Compose                | Host HTTP port mapped to Caddy port 80.                                                                                          |
+| `CADDY_HTTPS_PORT`                    | `443` in Compose                                                 | Compose                | Host HTTPS port mapped to Caddy port 443.                                                                                        |
 | `SERVER_PUBLIC_IP`                    | empty                                                            | API domain checks      | Expected public IP. If empty, API fetches it.                                                                                    |
 | `PUBLIC_IP_LOOKUP_URL`                | `https://api.ipify.org`                                          | API domain checks      | URL used to discover public IP.                                                                                                  |
 | `CADDY_SITES_DIR`                     | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API                    | Directory where generated `.caddy` files are written.                                                                            |
@@ -764,7 +764,7 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `DEPLOYMENT_NODE_IMAGE`               | `node:22-alpine`                                                 | Worker                 | Docker image used to clone, build, and run apps.                                                                                 |
 | `DEPLOYMENT_HOST_PORT_START`          | `3001`                                                           | Worker                 | First host port to try for deployed apps.                                                                                        |
 | `DEPLOYMENT_BASE_DOMAIN`              | `localhost`                                                      | API                    | Base domain used when project domain is omitted.                                                                                 |
-| `DEPLOYMENT_PUBLIC_PORT`              | `80` locally, `8081` in Compose                                  | API                    | Port appended to Caddy project URLs when not 80.                                                                                 |
+| `DEPLOYMENT_PUBLIC_PORT`              | `80`                                                            | API                    | Port appended to Caddy project URLs when not 80.                                                                                 |
 | `WORKER_HOST`                         | `0.0.0.0`                                                        | Worker                 | Worker bind host.                                                                                                                |
 | `WORKER_PORT`                         | `3002`                                                           | Worker                 | Worker HTTP port for signed API run requests.                                                                                    |
 | `GLIDE_API_URL`                       | `http://localhost:3001`                                          | Worker                 | API base URL used for manifest/status/log callbacks.                                                                             |
@@ -833,8 +833,8 @@ Default local URLs:
 
 - Web: `http://localhost:5173`
 - API: `http://localhost:3001`
-- Caddy HTTP: `http://localhost:8081`
-- Caddy HTTPS: `https://localhost:8443`
+- Caddy HTTP: `http://localhost`
+- Caddy HTTPS: `https://localhost`
 
 ## 10. Coding System and Conventions
 

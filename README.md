@@ -85,8 +85,8 @@ Default local URLs:
 | Web dashboard       | `http://localhost:5173`                            |
 | API                 | `http://localhost:3001`                            |
 | Worker              | `http://localhost:3002` inside the Compose network |
-| Caddy HTTP gateway  | `http://localhost:8081`                            |
-| Caddy HTTPS gateway | `https://localhost:8443`                           |
+| Caddy HTTP gateway  | `http://localhost`                                 |
+| Caddy HTTPS gateway | `https://localhost`                                |
 
 When the dashboard opens for the first time, Glide asks you to create the root admin account. After setup, you can create a project from a GitHub repository URL and Glide will start an initial deployment.
 

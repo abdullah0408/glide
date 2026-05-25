@@ -21,8 +21,8 @@ services:
     environment:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
     ports:
-      - "${CADDY_HTTP_PORT:-8081}:80"
-      - "${CADDY_HTTPS_PORT:-8443}:443"
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
     volumes:
       - ./infra/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/gateway/generated:/etc/caddy/sites
@@ -50,7 +50,7 @@ services:
       DEPLOYMENT_NODE_IMAGE: ${DEPLOYMENT_NODE_IMAGE:-node:22-alpine}
       DEPLOYMENT_HOST_PORT_START: ${DEPLOYMENT_HOST_PORT_START:-3001}
       DEPLOYMENT_BASE_DOMAIN: ${DEPLOYMENT_BASE_DOMAIN:-localhost}
-      DEPLOYMENT_PUBLIC_PORT: ${DEPLOYMENT_PUBLIC_PORT:-8081}
+      DEPLOYMENT_PUBLIC_PORT: ${DEPLOYMENT_PUBLIC_PORT:-80}
       GLIDE_WORKER_URL: http://worker:3002
       GLIDE_WORKER_ID: ${GLIDE_WORKER_ID:-worker_local}
       GLIDE_WORKER_SIGNING_SECRET: ${GLIDE_WORKER_SIGNING_SECRET:-dev-worker-signing-secret-change-me}
