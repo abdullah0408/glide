@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
 import { createLogger } from "@glide/shared";
 import { App } from "./app";
 import "./styles.css";
@@ -21,6 +22,8 @@ window.addEventListener("unhandledrejection", (event) => {
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
-    <App />
+    <BrowserRouter>
+      <App />
+    </BrowserRouter>
   </StrictMode>
 );
