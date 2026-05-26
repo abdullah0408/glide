@@ -28,7 +28,11 @@ const domainReturning = `
     id,
     domain,
     "projectId",
-    NULL::text AS "projectName",
+    (
+      SELECT name
+      FROM "Project"
+      WHERE "Project".id = "Domain"."projectId"
+    ) AS "projectName",
     status,
     "sslStatus",
     "dnsResolved",

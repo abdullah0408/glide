@@ -3,8 +3,10 @@ import { projectRepository } from "../project/project.repository.js";
 import { caddyService } from "./caddy.service.js";
 import { domainProvisioningWorker } from "./domain-provisioning.worker.js";
 import { domainRepository } from "./domain.repository.js";
+import { publicIpService } from "./public-ip.service.js";
 import type {
   CreateDomainInput,
+  DomainDnsInstructionsResponse,
   DomainRecord,
   DomainResponse,
   UpdateDomainInput,
@@ -36,6 +38,15 @@ function toDomainResponse(domain: DomainRecord): DomainResponse {
   };
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505"
+  );
+}
+
 export const domainService = {
   async createDomain(input: CreateDomainInput): Promise<DomainMutationResult> {
     const existingDomain = await domainRepository.findByDomain(input.domain);
@@ -60,13 +71,49 @@ export const domainService = {
       }
     }
 
-    const createdDomain = await domainRepository.create(
-      input.domain,
-      input.projectId,
-    );
+    let createdDomain: DomainRecord;
+
+    try {
+      createdDomain = await domainRepository.create(
+        input.domain,
+        input.projectId,
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return { ok: false, reason: "domain_exists" };
+      }
+
+      throw error;
+    }
+
     domainProvisioningWorker.start(createdDomain);
 
     return { ok: true, domain: toDomainResponse(createdDomain) };
+  },
+
+  async getDnsInstructions(
+    id: string,
+  ): Promise<DomainDnsInstructionsResponse | null> {
+    const domain = await domainRepository.findById(id);
+
+    if (!domain) {
+      return null;
+    }
+
+    const expectedIp = await publicIpService.getServerPublicIp();
+
+    return {
+      domain: domain.domain,
+      expectedIp,
+      records: [
+        {
+          type: "A",
+          name: domain.domain,
+          value: expectedIp,
+        },
+      ],
+      verified: domain.dnsResolved,
+    };
   },
 
   async getDomainStatus(id: string): Promise<DomainResponse | null> {

@@ -9,6 +9,7 @@ import {
 type DomainController = {
   create: RequestHandler;
   getAll: RequestHandler;
+  getDnsInstructions: RequestHandler;
   getStatus: RequestHandler;
   update: RequestHandler;
   retry: RequestHandler;
@@ -51,6 +52,28 @@ export const domainController: DomainController = {
     try {
       const domains = await domainService.getDomains();
       sendSuccess(response, domains);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getDnsInstructions: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const instructions = await domainService.getDnsInstructions(id);
+
+      if (!instructions) {
+        response.status(404).json({ error: "Domain not found" });
+        return;
+      }
+
+      sendSuccess(response, instructions);
     } catch (error) {
       next(error);
     }

@@ -33,3 +33,16 @@ export type Domain = {
 };
 
 export type DomainStatusResponse = Domain;
+
+export type DomainDnsRecord = {
+  type: "A";
+  name: string;
+  value: string;
+};
+
+export type DomainDnsInstructions = {
+  domain: string;
+  expectedIp: string;
+  records: DomainDnsRecord[];
+  verified: boolean;
+};

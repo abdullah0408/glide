@@ -1,4 +1,8 @@
-import type { DomainStatus, SslStatus } from "@glide/shared";
+import type {
+  DomainDnsInstructions,
+  DomainStatus,
+  SslStatus,
+} from "@glide/shared";
 
 export type DomainRecord = {
   id: string;
@@ -43,3 +47,5 @@ export type DomainProvisioningPatch = Partial<
     "status" | "sslStatus" | "dnsResolved" | "httpsReachable" | "lastError"
   >
 >;
+
+export type DomainDnsInstructionsResponse = DomainDnsInstructions;

@@ -61,6 +61,8 @@ export { createLogger } from "./logger.js";
 export { DOMAIN_STATUSES, SSL_STATUSES } from "./domain.js";
 export type {
   Domain,
+  DomainDnsInstructions,
+  DomainDnsRecord,
   DomainStatus,
   DomainStatusResponse,
   SslStatus,

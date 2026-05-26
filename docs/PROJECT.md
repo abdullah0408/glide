@@ -594,6 +594,34 @@ Responses:
 - `401`: missing or invalid session.
 - `404`: domain not found.
 
+#### `GET /api/domains/:id/dns-records`
+
+Returns the DNS records the user should configure at their DNS provider.
+
+Response shape:
+
+```json
+{
+  "domain": "app.example.com",
+  "expectedIp": "203.0.113.10",
+  "records": [
+    {
+      "type": "A",
+      "name": "app.example.com",
+      "value": "203.0.113.10"
+    }
+  ],
+  "verified": false
+}
+```
+
+Responses:
+
+- `200`: domain found.
+- `400`: missing id.
+- `401`: missing or invalid session.
+- `404`: domain not found.
+
 #### `PATCH /api/domains/:id`
 
 Assigns a domain to a project or detaches it from any project.
@@ -943,7 +971,6 @@ Default behavior:
 These are not criticisms; they are useful facts for future work.
 
 - Auth protects root setup, login, logout, user reads, password changes, project APIs, and domain APIs.
-- Domain creation exists in the API but not in the web form.
 - Worker app is not yet connected to deployment/domain queues.
 - Project deployments do not update Caddy reverse proxy configs.
 - `DEPLOYMENT_DOCKER_NETWORK` and `DEPLOYMENT_REPOS_DIR` are configured but mostly unused by the current deployment path.
