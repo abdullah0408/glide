@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { createLogger } from "@glide/shared";
 import { App } from "./app";
+import { AuthProvider } from "./lib/auth-context";
 import "./styles.css";
 
 const logger = createLogger({ service: "web" });
@@ -23,7 +24,9 @@ window.addEventListener("unhandledrejection", (event) => {
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <BrowserRouter>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </BrowserRouter>
   </StrictMode>
 );

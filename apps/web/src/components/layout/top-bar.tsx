@@ -1,10 +1,18 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import {
   Bell,
+  CaretDown,
+  GearSix,
   MagnifyingGlass,
   Plus,
   Question,
+  SignOut,
   type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
+
+import { useAuth, type AuthUser } from "@/lib/auth-context";
+import { cn } from "@/lib/utils";
 
 export function TopBar() {
   return (
@@ -37,7 +45,7 @@ export function TopBar() {
         <div className="flex items-center gap-2 border-l border-border pl-4">
           <IconButton icon={Bell} />
           <IconButton icon={Question} />
-          <Avatar />
+          <UserMenu />
         </div>
       </div>
     </header>
@@ -52,10 +60,158 @@ function IconButton({ icon: Icon }: { icon: PhosphorIcon }) {
   );
 }
 
-function Avatar() {
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function onPointerDown(event: PointerEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (!user) return <Avatar initials="??" />;
+
+  const initials = getInitials(user);
+
+  async function onLogout() {
+    setOpen(false);
+    await logout();
+    navigate("/login", { replace: true });
+  }
+
   return (
-    <button className="ml-2 flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-border text-xs font-medium text-foreground transition-colors hover:border-foreground">
-      AL
-    </button>
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={cn(
+          "ml-2 flex items-center gap-1 rounded-full border border-border pl-0.5 pr-2 transition-colors hover:border-foreground",
+          open && "border-foreground",
+        )}
+      >
+        <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-foreground">
+          {initials}
+        </span>
+        <CaretDown
+          size={10}
+          weight="bold"
+          className={cn(
+            "text-muted-foreground transition-transform",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 top-[calc(100%+8px)] z-50 w-60 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-2xl"
+        >
+          <div className="flex flex-col gap-0.5 border-b border-border px-3 py-3">
+            <span className="truncate text-sm font-medium text-foreground">
+              {user.name}
+            </span>
+            <span className="truncate font-mono text-[11px] text-muted-foreground">
+              {user.email}
+            </span>
+            <span className="mt-2 inline-flex w-fit items-center gap-1 rounded-sm border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+              {user.role}
+            </span>
+          </div>
+
+          <ul className="flex flex-col py-1" role="none">
+            <MenuItem
+              icon={GearSix}
+              label="Account settings"
+              onClick={() => {
+                setOpen(false);
+                navigate("/settings");
+              }}
+            />
+            <MenuItem
+              icon={SignOut}
+              label="Sign out"
+              destructive
+              onClick={onLogout}
+            />
+          </ul>
+        </div>
+      ) : null}
+    </div>
   );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  onClick,
+  destructive,
+}: {
+  icon: PhosphorIcon;
+  label: string;
+  onClick: () => void;
+  destructive?: boolean;
+}) {
+  return (
+    <li role="none">
+      <button
+        role="menuitem"
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
+          destructive
+            ? "text-destructive hover:bg-destructive/10"
+            : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+        )}
+      >
+        <Icon size={14} />
+        {label}
+      </button>
+    </li>
+  );
+}
+
+function Avatar({ initials }: { initials: string }) {
+  return (
+    <span className="ml-2 flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-border text-xs font-medium text-foreground">
+      {initials}
+    </span>
+  );
+}
+
+function getInitials(user: AuthUser): string {
+  const fromName = user.name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+
+  if (fromName) return fromName;
+
+  return user.email.slice(0, 2).toUpperCase();
 }

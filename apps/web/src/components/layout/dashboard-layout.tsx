@@ -1,14 +1,9 @@
-import { useEffect } from "react";
 import { Outlet } from "react-router";
 
 import { Sidebar } from "./sidebar";
 import { TopBar } from "./top-bar";
 
 export function DashboardLayout() {
-  useEffect(() => {
-    document.documentElement.classList.add("dark");
-  }, []);
-
   return (
     <div className="flex min-h-screen bg-background text-foreground antialiased">
       <Sidebar />
