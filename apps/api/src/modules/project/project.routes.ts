@@ -4,6 +4,8 @@ import { projectController } from "./project.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
 
+projectRoutes.post("/detect-framework", projectController.detectFramework);
+
 projectRoutes.use(requireAuth);
 
 projectRoutes.post("/", projectController.create);

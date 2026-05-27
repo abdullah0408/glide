@@ -53,6 +53,8 @@ export const env = {
   sslPollIntervalMs: numberFromEnv("SSL_POLL_INTERVAL_MS", 5000),
   sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
   dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000),
+  githubToken: process.env.GITHUB_TOKEN ?? "",
+  githubApiTimeoutMs: numberFromEnv("GITHUB_API_TIMEOUT_MS", 5000),
   authSessionDays: numberFromEnv("AUTH_SESSION_DAYS", 7),
   corsOrigins: listFromEnv("CORS_ORIGINS"),
   workerUrl: process.env.GLIDE_WORKER_URL ?? "http://localhost:3002",

@@ -57,6 +57,56 @@ export type Project = {
   updatedAt: string;
 };
 
+export type FrameworkDetectionSlug =
+  | "angular"
+  | "astro"
+  | "express"
+  | "fastify"
+  | "gatsby"
+  | "nestjs"
+  | "nextjs"
+  | "nuxt"
+  | "react"
+  | "remix"
+  | "sveltekit"
+  | "vite"
+  | "vite-react"
+  | "vite-svelte"
+  | "vite-vue"
+  | "vue";
+
+export type FrameworkDetectionConfidence = "high" | "medium" | "low";
+
+export type FrameworkDetectionPackageManager =
+  | "bun"
+  | "npm"
+  | "pnpm"
+  | "unknown"
+  | "yarn";
+
+export type FrameworkDetectionResult = {
+  repository: {
+    owner: string;
+    name: string;
+    defaultBranch: string;
+  };
+  rootDirectory: ".";
+  framework: {
+    slug: FrameworkDetectionSlug;
+    name: string;
+    confidence: FrameworkDetectionConfidence;
+    detectedBy: string[];
+  } | null;
+  packageManager: FrameworkDetectionPackageManager;
+  defaults: {
+    installCommand: string | null;
+    buildCommand: string | null;
+    startCommand: string | null;
+  };
+  detectedFiles: string[];
+  warnings: string[];
+};
+
 export { createLogger } from "./logger.js";
 export { DOMAIN_STATUSES, SSL_STATUSES } from "./domain.js";
 export type {

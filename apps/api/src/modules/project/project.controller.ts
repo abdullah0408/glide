@@ -1,11 +1,17 @@
 import type { RequestHandler } from "express";
 import { env } from "../../config/env.js";
 import { sendSuccess } from "../../utils/api-response.js";
+import {
+  ProjectDetectionError,
+  projectDetectionService,
+} from "./project-detection.service.js";
+import { validateDetectFrameworkRequest } from "./project-detection.validation.js";
 import { projectService } from "./project.service.js";
 import { validateCreateProject } from "./project.validation.js";
 
 type ProjectController = {
   create: RequestHandler;
+  detectFramework: RequestHandler;
   getAll: RequestHandler;
   deploy: RequestHandler;
   getDeployments: RequestHandler;
@@ -14,6 +20,29 @@ type ProjectController = {
 };
 
 export const projectController: ProjectController = {
+  detectFramework: async (request, response, next) => {
+    try {
+      const validation = validateDetectFrameworkRequest(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectDetectionService.detectFramework(
+        validation.data.repositoryUrl,
+      );
+      sendSuccess(response, result);
+    } catch (error) {
+      if (error instanceof ProjectDetectionError) {
+        response.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+
+      next(error);
+    }
+  },
+
   create: async (request, response, next) => {
     try {
       const validation = validateCreateProject(
