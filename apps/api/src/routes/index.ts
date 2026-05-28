@@ -4,6 +4,7 @@ import { domainRoutes } from "../modules/domain/domain.routes.js";
 import { healthController } from "../modules/health/health.controller.js";
 import { healthRoutes } from "../modules/health/health.routes.js";
 import { projectRoutes } from "../modules/project/project.routes.js";
+import { settingsRoutes } from "../modules/settings/settings.routes.js";
 import { userRoutes } from "../modules/user/user.routes.js";
 import { workerRoutes } from "../modules/worker/worker.routes.js";
 
@@ -15,4 +16,5 @@ routes.use("/health", healthRoutes);
 routes.use("/users", userRoutes);
 routes.use("/domains", domainRoutes);
 routes.use("/projects", projectRoutes);
+routes.use("/settings", settingsRoutes);
 routes.use("/worker", workerRoutes);

@@ -64,6 +64,13 @@ model Session {
   @@index([expiresAt])
 }
 
+model AppSetting {
+  key String @id
+  value String
+
+  updatedAt DateTime @updatedAt
+}
+
 model Domain {
   id     String @id @default(cuid())
   domain String @unique

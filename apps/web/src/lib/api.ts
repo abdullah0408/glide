@@ -60,7 +60,19 @@ function defaultApiUrl(): string {
     return `http://localhost:3001${API_ROUTE_PREFIX}`;
   }
 
+  if (!isLocalhost(window.location.hostname)) {
+    return `${window.location.origin}${API_ROUTE_PREFIX}`;
+  }
+
   return `${window.location.protocol}//${window.location.hostname}:3001${API_ROUTE_PREFIX}`;
+}
+
+function isLocalhost(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1"
+  );
 }
 
 function normalizeApiBaseUrl(value: string): string {

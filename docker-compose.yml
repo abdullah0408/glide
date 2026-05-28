@@ -48,6 +48,8 @@ services:
       CADDY_CONTAINER_NAME: glide-caddy
       CADDY_CONFIG_PATH: /etc/caddy/Caddyfile
       CADDY_UPSTREAM_HOST: ${CADDY_UPSTREAM_HOST:-host.docker.internal}
+      DASHBOARD_UPSTREAM_HOST: ${DASHBOARD_UPSTREAM_HOST:-host.docker.internal}
+      DASHBOARD_WEB_PORT: ${DASHBOARD_WEB_PORT:-5173}
       DEPLOYMENT_REPOS_DIR: /app/storage/repos
       DEPLOYMENT_DOCKER_NETWORK: glide_default
       DEPLOYMENT_NODE_IMAGE: ${DEPLOYMENT_NODE_IMAGE:-node:22-alpine}
@@ -108,7 +110,7 @@ services:
       context: .
       dockerfile: infra/docker/web.Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+        VITE_API_URL: ${VITE_API_URL:-}
     ports:
       - "5173:80"
     depends_on:

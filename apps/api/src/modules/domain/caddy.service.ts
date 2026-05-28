@@ -92,6 +92,21 @@ export const caddyService = {
     );
   },
 
+  generateDashboardConfig(
+    domain: string,
+    wildcardDomains: string[],
+    apiUpstream: string,
+    dashboardUpstream: string,
+  ): Promise<string> {
+    const normalized = normalizeDomain(domain);
+    const siteAddresses = [normalized, ...wildcardDomains].join(", ");
+
+    return this.writeSiteConfig(
+      normalized,
+      `${siteAddresses} {\n\thandle /api* {\n\t\treverse_proxy ${apiUpstream}\n\t}\n\n\thandle {\n\t\treverse_proxy ${dashboardUpstream}\n\t}\n}\n`,
+    );
+  },
+
   async validateConfig(): Promise<void> {
     await runCaddyCommand(["validate", "--config", env.caddyConfigPath]);
     logger.info("caddy config validated");
@@ -110,6 +125,23 @@ export const caddyService = {
 
   async applyReverseProxy(domain: string, upstream: string): Promise<void> {
     await this.generateReverseProxyConfig(domain, upstream);
+    await this.validateConfig();
+    await this.reload();
+  },
+
+  async applyDashboardDomain(
+    domain: string,
+    wildcardDomains: string[],
+  ): Promise<void> {
+    const apiUpstream = `${env.caddyUpstreamHost}:${env.port}`;
+    const dashboardUpstream = `${env.dashboardUpstreamHost}:${env.dashboardWebPort}`;
+
+    await this.generateDashboardConfig(
+      domain,
+      wildcardDomains,
+      apiUpstream,
+      dashboardUpstream,
+    );
     await this.validateConfig();
     await this.reload();
   },

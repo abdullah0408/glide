@@ -90,6 +90,14 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    CREATE TABLE IF NOT EXISTS "AppSetting" (
+      key text PRIMARY KEY,
+      value text NOT NULL,
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS "Domain" (
       id text PRIMARY KEY,
       domain text NOT NULL UNIQUE,
