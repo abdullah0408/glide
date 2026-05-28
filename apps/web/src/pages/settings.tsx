@@ -1,7 +1,11 @@
 import {
   CheckCircle,
+  Clock,
+  Desktop,
+  DeviceMobile,
   GlobeHemisphereWest,
   Key,
+  MapPin,
   Plus,
   ShieldCheck,
   Trash,
@@ -13,6 +17,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { PageHeading } from "@/components/ui/page-heading";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
 type SettingsSection = "profile" | "password" | "sessions" | "dashboard-domain";
@@ -26,6 +31,21 @@ type DashboardDomainSettings = {
 type DashboardDomainForm = {
   dashboardDomain: string;
   wildcardDomains: string[];
+};
+
+type Session = {
+  id: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  browser: string | null;
+  os: string | null;
+  device: string | null;
+  location: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  isCurrent: boolean;
 };
 
 const settingsTabs: Array<{
@@ -427,6 +447,85 @@ function PasswordCard() {
 }
 
 function SessionsCard() {
+  const { logout } = useAuth();
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadSessions() {
+      try {
+        const nextSessions = await apiFetch<Session[]>("/auth/sessions");
+
+        if (cancelled) {
+          return;
+        }
+
+        setSessions(nextSessions);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to load sessions."));
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadSessions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function revokeSession(session: Session) {
+    if (session.isCurrent) {
+      const confirmed = window.confirm(
+        "This is your active session. Revoking it will sign you out of this browser.",
+      );
+
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    setRevokingId(session.id);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const result = await apiFetch<{ ok: boolean; isCurrent: boolean }>(
+        `/auth/sessions/${session.id}/revoke`,
+        { method: "POST" },
+      );
+
+      if (result.isCurrent) {
+        await logout();
+        return;
+      }
+
+      setSessions((current) =>
+        current.map((item) =>
+          item.id === session.id
+            ? { ...item, revokedAt: new Date().toISOString() }
+            : item,
+        ),
+      );
+      setMessage("Session revoked.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to revoke session."));
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
   return (
     <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
       <div>
@@ -436,10 +535,119 @@ function SessionsCard() {
           longer have access.
         </p>
       </div>
-      <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-sm text-muted-foreground">
-        Session management is not connected yet.
-      </div>
+
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
+
+      {isLoading ? (
+        <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-sm text-muted-foreground">
+          Loading sessions...
+        </div>
+      ) : sessions.length === 0 ? (
+        <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-sm text-muted-foreground">
+          No sessions found.
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-md border border-border">
+          {sessions.map((session, index) => (
+            <div
+              key={session.id}
+              className={cn(
+                "flex flex-col gap-4 border-border p-4 md:flex-row md:items-center md:justify-between",
+                index > 0 ? "border-t" : "",
+                session.revokedAt ? "bg-secondary/30 opacity-70" : "bg-background",
+              )}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DeviceIcon device={session.device} />
+                  <span className="text-sm font-semibold text-foreground">
+                    {session.browser ?? "Unknown browser"}
+                    {session.os ? ` on ${session.os}` : ""}
+                  </span>
+                  {session.isCurrent ? (
+                    <span className="rounded-md border border-chart-2/30 bg-chart-2/10 px-2 py-0.5 text-[11px] font-medium text-chart-2">
+                      Active session
+                    </span>
+                  ) : null}
+                  {session.revokedAt ? (
+                    <span className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      Revoked
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-muted-foreground sm:grid-cols-2">
+                  <SessionDetail
+                    icon={MapPin}
+                    label={session.location ?? "Unknown location"}
+                    detail={session.ipAddress ?? "Unknown IP"}
+                  />
+                  <SessionDetail
+                    icon={Clock}
+                    label={`Last seen ${formatRelativeTime(session.lastSeenAt)}`}
+                    detail={`Expires ${formatDateTime(session.expiresAt)}`}
+                  />
+                  <SessionDetail
+                    icon={ShieldCheck}
+                    label={`Created ${formatDateTime(session.createdAt)}`}
+                    detail={session.device ?? "Unknown device"}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => revokeSession(session)}
+                disabled={Boolean(session.revokedAt) || revokingId === session.id}
+                className={cn(
+                  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                  session.isCurrent
+                    ? "border-destructive/40 text-destructive hover:bg-destructive/10"
+                    : "border-border text-foreground hover:bg-secondary",
+                )}
+              >
+                <Trash size={13} />
+                {revokingId === session.id ? "Revoking..." : "Revoke"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
+  );
+}
+
+function DeviceIcon({ device }: { device: string | null }) {
+  const Icon = device === "Mobile" || device === "Tablet" ? DeviceMobile : Desktop;
+
+  return (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-muted-foreground">
+      <Icon size={15} />
+    </span>
+  );
+}
+
+function SessionDetail({
+  icon: Icon,
+  label,
+  detail,
+}: {
+  icon: PhosphorIcon;
+  label: string;
+  detail: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <Icon size={14} className="mt-0.5 shrink-0" />
+      <span className="min-w-0">
+        <span className="block truncate text-foreground">{label}</span>
+        <span className="block truncate">{detail}</span>
+      </span>
+    </div>
   );
 }
 
@@ -497,6 +705,46 @@ function StatusMessage({
       {message}
     </div>
   );
+}
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown";
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function formatRelativeTime(value: string): string {
+  const date = new Date(value);
+  const deltaSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+
+  if (Number.isNaN(date.getTime())) {
+    return "unknown";
+  }
+
+  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["year", 60 * 60 * 24 * 365],
+    ["month", 60 * 60 * 24 * 30],
+    ["day", 60 * 60 * 24],
+    ["hour", 60 * 60],
+    ["minute", 60],
+  ];
+
+  for (const [unit, secondsInUnit] of units) {
+    if (Math.abs(deltaSeconds) >= secondsInUnit) {
+      return new Intl.RelativeTimeFormat(undefined, {
+        numeric: "auto",
+      }).format(Math.round(deltaSeconds / secondsInUnit), unit);
+    }
+  }
+
+  return "just now";
 }
 
 function matchesWildcard(hostname: string, wildcard: string): boolean {

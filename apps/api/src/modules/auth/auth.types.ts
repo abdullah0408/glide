@@ -6,6 +6,24 @@ export type AuthSession = {
   expiresAt: Date;
 };
 
+export type SessionMetadata = {
+  ipAddress: string | null;
+  userAgent: string | null;
+  browser: string | null;
+  os: string | null;
+  device: string | null;
+  location: string | null;
+};
+
+export type UserSession = SessionMetadata & {
+  id: string;
+  createdAt: Date;
+  lastSeenAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  isCurrent: boolean;
+};
+
 export type SetupRootInput = {
   name: string;
   email: string;

@@ -73,10 +73,26 @@ export async function ensureDatabaseSchema(): Promise<void> {
       "userId" text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
       "tokenHash" text NOT NULL UNIQUE,
       "expiresAt" timestamp(3) NOT NULL,
+      "ipAddress" text,
+      "userAgent" text,
+      browser text,
+      os text,
+      device text,
+      location text,
       "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "lastSeenAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "revokedAt" timestamp(3)
     );
+  `);
+
+  await query(`
+    ALTER TABLE "Session"
+      ADD COLUMN IF NOT EXISTS "ipAddress" text,
+      ADD COLUMN IF NOT EXISTS "userAgent" text,
+      ADD COLUMN IF NOT EXISTS browser text,
+      ADD COLUMN IF NOT EXISTS os text,
+      ADD COLUMN IF NOT EXISTS device text,
+      ADD COLUMN IF NOT EXISTS location text;
   `);
 
   await query(`

@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { query } from "../../database/query.js";
 import type { User } from "../user/user.types.js";
-import type { AuthSession } from "./auth.types.js";
+import type {
+  AuthSession,
+  SessionMetadata,
+  UserSession,
+} from "./auth.types.js";
 
 type SessionRow = {
   id: string;
@@ -13,6 +17,20 @@ type SessionRow = {
   role: string;
   createdAt: Date;
   updatedAt: Date;
+};
+
+type UserSessionRow = {
+  id: string;
+  expiresAt: Date;
+  createdAt: Date;
+  lastSeenAt: Date;
+  revokedAt: Date | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  browser: string | null;
+  os: string | null;
+  device: string | null;
+  location: string | null;
 };
 
 function createSessionId(): string {
@@ -42,6 +60,7 @@ export const authRepository = {
     userId: string;
     tokenHash: string;
     expiresAt: Date;
+    metadata: SessionMetadata;
   }): Promise<void> {
     await query(
       `
@@ -50,12 +69,29 @@ export const authRepository = {
           "userId",
           "tokenHash",
           "expiresAt",
+          "ipAddress",
+          "userAgent",
+          browser,
+          os,
+          device,
+          location,
           "createdAt",
           "lastSeenAt"
         )
-        VALUES ($1, $2, $3, $4, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
       `,
-      [createSessionId(), input.userId, input.tokenHash, input.expiresAt],
+      [
+        createSessionId(),
+        input.userId,
+        input.tokenHash,
+        input.expiresAt,
+        input.metadata.ipAddress,
+        input.metadata.userAgent,
+        input.metadata.browser,
+        input.metadata.os,
+        input.metadata.device,
+        input.metadata.location,
+      ],
     );
   },
 
@@ -124,6 +160,73 @@ export const authRepository = {
       `,
       [userId],
     );
+  },
+
+  async listUserSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<UserSession[]> {
+    const rows = await query<UserSessionRow>(
+      `
+        SELECT
+          id,
+          "expiresAt",
+          "createdAt",
+          "lastSeenAt",
+          "revokedAt",
+          "ipAddress",
+          "userAgent",
+          browser,
+          os,
+          device,
+          location
+        FROM "Session"
+        WHERE "userId" = $1
+        ORDER BY
+          CASE WHEN id = $2 THEN 0 ELSE 1 END,
+          "lastSeenAt" DESC,
+          "createdAt" DESC
+      `,
+      [userId, currentSessionId],
+    );
+
+    return rows.map((row) => ({
+      ...row,
+      isCurrent: row.id === currentSessionId,
+    }));
+  },
+
+  async revokeUserSession(input: {
+    userId: string;
+    sessionId: string;
+  }): Promise<UserSession | null> {
+    const rows = await query<UserSessionRow>(
+      `
+        UPDATE "Session"
+        SET "revokedAt" = NOW()
+        WHERE id = $1
+          AND "userId" = $2
+          AND "revokedAt" IS NULL
+          AND "expiresAt" > NOW()
+        RETURNING
+          id,
+          "expiresAt",
+          "createdAt",
+          "lastSeenAt",
+          "revokedAt",
+          "ipAddress",
+          "userAgent",
+          browser,
+          os,
+          device,
+          location
+      `,
+      [input.sessionId, input.userId],
+    );
+
+    const row = rows[0];
+
+    return row ? { ...row, isCurrent: false } : null;
   },
 
   async deleteExpiredSessions(): Promise<void> {

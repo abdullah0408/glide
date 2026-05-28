@@ -9,7 +9,9 @@ import type {
   AuthenticatedResult,
   ChangePasswordInput,
   LoginInput,
+  SessionMetadata,
   SetupRootInput,
+  UserSession,
 } from "./auth.types.js";
 
 function createSessionToken(): string {
@@ -35,6 +37,7 @@ function isUniqueViolation(error: unknown): boolean {
 
 async function createAuthenticatedResult(
   user: User,
+  metadata: SessionMetadata,
 ): Promise<AuthenticatedResult> {
   const token = createSessionToken();
   const expiresAt = createSessionExpiry();
@@ -43,6 +46,7 @@ async function createAuthenticatedResult(
     userId: user.id,
     tokenHash: hashSessionToken(token),
     expiresAt,
+    metadata,
   });
 
   void authRepository.deleteExpiredSessions().catch(() => undefined);
@@ -111,7 +115,10 @@ export const authService = {
     }
   },
 
-  async login(input: LoginInput): Promise<AuthenticatedResult | null> {
+  async login(
+    input: LoginInput,
+    metadata: SessionMetadata,
+  ): Promise<AuthenticatedResult | null> {
     const user = await userRepository.findByEmailForAuth(input.email);
 
     if (!user) {
@@ -128,7 +135,7 @@ export const authService = {
       return null;
     }
 
-    return createAuthenticatedResult(user);
+    return createAuthenticatedResult(user, metadata);
   },
 
   async logout(token: string | null): Promise<void> {
@@ -142,6 +149,7 @@ export const authService = {
   async changePassword(
     token: string | null,
     input: ChangePasswordInput,
+    metadata: SessionMetadata,
   ): Promise<AuthenticatedResult | "unauthorized" | "invalid_password"> {
     const session = await this.getSession(token);
 
@@ -176,6 +184,42 @@ export const authService = {
 
     await authRepository.revokeUserSessions(user.id);
 
-    return createAuthenticatedResult(updatedUser);
+    return createAuthenticatedResult(updatedUser, metadata);
+  },
+
+  async listSessions(token: string | null): Promise<UserSession[] | null> {
+    const session = await this.getSession(token);
+
+    if (!session) {
+      return null;
+    }
+
+    return authRepository.listUserSessions(session.user.id, session.id);
+  },
+
+  async revokeSession(
+    token: string | null,
+    sessionId: string,
+  ): Promise<
+    | { status: "unauthorized" }
+    | { status: "not_found" }
+    | { status: "revoked"; isCurrent: boolean }
+  > {
+    const session = await this.getSession(token);
+
+    if (!session) {
+      return { status: "unauthorized" };
+    }
+
+    const revoked = await authRepository.revokeUserSession({
+      userId: session.user.id,
+      sessionId,
+    });
+
+    if (!revoked) {
+      return { status: "not_found" };
+    }
+
+    return { status: "revoked", isCurrent: session.id === sessionId };
   },
 };

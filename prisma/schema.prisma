@@ -56,6 +56,12 @@ model Session {
 
   tokenHash  String    @unique
   expiresAt  DateTime
+  ipAddress  String?
+  userAgent  String?
+  browser    String?
+  os         String?
+  device     String?
+  location   String?
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
   revokedAt  DateTime?
