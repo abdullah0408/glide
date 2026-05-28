@@ -1,77 +1,134 @@
+import type { Domain, Project } from "@glide/shared";
 import {
   ArrowUpRight,
   CaretRight,
-  Cloud,
+  CheckCircle,
   CircleNotch,
-  Database,
+  Cloud,
   FolderSimple,
   GitBranch,
   GitCommit,
   Globe,
   PlusCircle,
+  Pulse,
   ShieldCheck,
   Storefront,
   Terminal,
   Warning,
-  Pulse,
   type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useMemo } from "react";
 
-import { CpuCard } from "@/components/ui/cpu-card";
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
 import { DomainStatusPill } from "@/components/ui/domain-status-pill";
 import { MetricCard } from "@/components/ui/metric-card";
 import { PageHeading } from "@/components/ui/page-heading";
 import { Th } from "@/components/ui/table-header";
-import {
-  mockDeployments,
-  mockDomains,
-  mockProjects,
-  type DeploymentRow,
-  type DomainSummary,
-} from "@/lib/mock-data";
+import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import {
+  activeDeploymentCount,
+  activeDomainCount,
+  buildingDeploymentCount,
+  errorMessage,
+  failedDeploymentCount,
+  fetchDeploymentsForProjects,
+  formatRelativeTime,
+  POLL_INTERVAL_MS,
+  shortSha,
+  type DeploymentWithProject,
+} from "@/lib/project-helpers";
+
+type Health = {
+  service: string;
+  status: string;
+};
+
+type RecentIssue = {
+  id: string;
+  source: string;
+  severity: "error" | "warning";
+  message: string;
+  time: string;
+};
 
 const quickActions: { label: string; icon: PhosphorIcon; to: string }[] = [
   { label: "Create new project", icon: PlusCircle, to: "/projects" },
-  { label: "Install marketplace", icon: Storefront, to: "/projects" },
+  { label: "Install marketplace", icon: Storefront, to: "/marketplace" },
   { label: "Add domain", icon: Globe, to: "/domains" },
   { label: "View logs", icon: Terminal, to: "/logs" },
   { label: "System health", icon: Pulse, to: "/dashboard" },
 ];
 
 export function DashboardPage() {
-  const stats = useMemo(() => {
-    const running = mockDeployments.filter((d) => d.status === "running").length;
-    const building = mockDeployments.filter((d) =>
-      ["queued", "cloning", "building", "deploying"].includes(d.status),
-    ).length;
-    const failed = mockDeployments.filter((d) => d.status === "failed").length;
-    const stopped = mockDeployments.filter((d) => d.status === "stopped").length;
-    const sslActive = mockDomains.filter((d) => d.sslStatus === "active").length;
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [domains, setDomains] = useState<Domain[]>([]);
+  const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-    return {
-      projects: mockProjects.length,
-      running,
-      building,
-      failed,
-      stopped,
-      domains: mockDomains.length,
-      sslActive,
-      cpu: 38,
-    };
+  const loadData = useCallback(async () => {
+    try {
+      const [nextProjects, nextDomains, nextHealth] = await Promise.all([
+        apiFetch<Project[]>("/projects"),
+        apiFetch<Domain[]>("/domains"),
+        apiFetch<Health>("/health").catch(() => null),
+      ]);
+
+      const nextDeployments = await fetchDeploymentsForProjects(nextProjects);
+
+      setProjects(nextProjects);
+      setDomains(nextDomains);
+      setDeployments(nextDeployments);
+      setHealth(nextHealth);
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load dashboard data."));
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadData();
+    const intervalId = window.setInterval(() => void loadData(), POLL_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [loadData]);
+
+  const stats = useMemo(
+    () => ({
+      running: activeDeploymentCount(projects),
+      building: buildingDeploymentCount(projects),
+      failed: failedDeploymentCount(projects),
+      projects: projects.length,
+      domains: domains.length,
+      sslActive: activeDomainCount(domains),
+    }),
+    [domains, projects],
+  );
+
+  const recentIssues = useMemo(
+    () => buildRecentIssues(deployments, domains).slice(0, 5),
+    [deployments, domains],
+  );
 
   return (
     <>
       <PageHeading
         eyebrow="Overview"
         title="Deployment console"
-        description="A bird's-eye view of every project, container, and domain Glide is currently orchestrating."
-        endpoint="api.glide.app"
+        description="A live view of the projects, containers, domains, and deployment logs Glide is orchestrating."
+        {...(health ? { endpoint: `${health.service}:${health.status}` } : {})}
       />
+
+      {error ? (
+        <section className="flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-destructive">
+          <Warning size={15} className="mt-0.5 shrink-0" />
+          <p className="text-sm">{error}</p>
+        </section>
+      ) : null}
 
       <section className="flex flex-wrap items-center gap-3">
         {quickActions.map(({ label, icon: Icon, to }) => (
@@ -90,56 +147,67 @@ export function DashboardPage() {
         <MetricCard
           label="Running deployments"
           value={stats.running}
-          hint="Healthy"
+          hint="Current live projects"
           accent="positive"
           icon={Cloud}
         />
         <MetricCard
           label="Building"
           value={stats.building}
-          hint="Provisioning"
+          hint="Queued or in progress"
           accent="info"
           icon={CircleNotch}
-          spinning
+          spinning={stats.building > 0}
         />
         <MetricCard
           label="Failed deployments"
           value={stats.failed}
-          hint="Check logs →"
-          accent="negative"
+          hint="Needs attention"
+          accent={stats.failed > 0 ? "negative" : "neutral"}
           icon={Warning}
         />
         <MetricCard
           label="Projects"
           value={stats.projects}
-          hint={`${stats.stopped} stopped`}
+          hint={isLoading ? "Loading" : "Tracked repositories"}
           icon={FolderSimple}
         />
         <MetricCard
-          label="Active domains"
+          label="Domains"
           value={stats.domains}
-          hint={`${stats.sslActive} SSL valid`}
+          hint={`${stats.sslActive} active SSL`}
           icon={Globe}
         />
-        <CpuCard cpu={stats.cpu} />
+        <MetricCard
+          label="API"
+          value={health?.status === "ok" ? "OK" : "Check"}
+          hint={health?.service ?? "Health endpoint"}
+          accent={health?.status === "ok" ? "positive" : "neutral"}
+          icon={CheckCircle}
+        />
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <RecentDeployments rows={mockDeployments.slice(0, 5)} />
+          <RecentDeployments rows={deployments.slice(0, 6)} />
         </div>
         <div className="flex flex-col gap-6">
-          <SystemStatus />
-          <RecentErrors />
+          <SystemStatus
+            health={health}
+            projects={projects.length}
+            deployments={deployments.length}
+            domains={domains.length}
+          />
+          <RecentIssues rows={recentIssues} />
         </div>
       </div>
 
-      <DomainsPreview domains={mockDomains.slice(0, 4)} />
+      <DomainsPreview domains={domains.slice(0, 5)} />
     </>
   );
 }
 
-function RecentDeployments({ rows }: { rows: DeploymentRow[] }) {
+function RecentDeployments({ rows }: { rows: DeploymentWithProject[] }) {
   return (
     <section className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -158,70 +226,89 @@ function RecentDeployments({ rows }: { rows: DeploymentRow[] }) {
         </Link>
       </header>
 
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-border">
-              <Th>Project</Th>
-              <Th>Branch</Th>
-              <Th>Commit</Th>
-              <Th>Status</Th>
-              <Th align="right">Updated</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                className="group h-11 cursor-pointer border-b border-border transition-colors last:border-b-0 hover:bg-secondary/40"
-              >
-                <td className="px-4 py-2">
-                  <span className="text-sm font-medium text-foreground">
-                    {row.projectName}
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {row.branch}
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-                    <GitCommit size={12} />
-                    {row.commitSha}
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  <DeploymentStatusBadge status={row.status} />
-                </td>
-                <td className="px-4 py-2 text-right">
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {row.updatedAt}
-                  </span>
-                </td>
+      {rows.length === 0 ? (
+        <EmptyState message="No deployments yet." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border">
+                <Th>Project</Th>
+                <Th>Commit</Th>
+                <Th>Status</Th>
+                <Th align="right">Updated</Th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr
+                  key={row.id}
+                  className="group h-11 border-b border-border transition-colors last:border-b-0 hover:bg-secondary/40"
+                >
+                  <td className="px-4 py-2">
+                    <Link
+                      to={`/projects/${row.projectId}`}
+                      className="text-sm font-medium text-foreground hover:underline"
+                    >
+                      {row.projectName}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-2">
+                    <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                      <GitCommit size={12} />
+                      {shortSha(row.commitSha)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    <DeploymentStatusBadge status={row.status} />
+                  </td>
+                  <td className="px-4 py-2 text-right">
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {formatRelativeTime(row.updatedAt)}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
 
-function SystemStatus() {
+function SystemStatus({
+  health,
+  projects,
+  deployments,
+  domains,
+}: {
+  health: Health | null;
+  projects: number;
+  deployments: number;
+  domains: number;
+}) {
   return (
     <section className="flex flex-col gap-4 rounded-md border border-border bg-background p-4">
       <header className="flex items-center gap-2">
-        <Database size={16} className="text-muted-foreground" />
+        <Pulse size={16} className="text-muted-foreground" />
         <h2 className="text-xs font-semibold text-foreground">System status</h2>
       </header>
 
       <ul className="flex flex-col gap-3">
-        <StatusRow label="Docker engine" detail="v24.0.5" healthy />
-        <StatusRow label="API process" detail="3001" healthy />
-        <StatusRow label="Worker" detail="3002" healthy />
-        <StatusRow label="Caddy gateway" detail="reload ok" healthy />
-        <StatusRow label="Storage" detail="85% full" warning />
+        <StatusRow
+          label="API process"
+          detail={health?.status ?? "unknown"}
+          healthy={health?.status === "ok"}
+          warning={!health}
+        />
+        <StatusRow label="Projects API" detail={`${projects} projects`} healthy />
+        <StatusRow
+          label="Deployment history"
+          detail={`${deployments} entries`}
+          healthy
+        />
+        <StatusRow label="Domain records" detail={`${domains} domains`} healthy />
       </ul>
     </section>
   );
@@ -246,7 +333,7 @@ function StatusRow({
   const detailColor = warning ? "text-yellow-500" : "text-muted-foreground";
 
   return (
-    <li className="flex items-center justify-between">
+    <li className="flex items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <span className={cn("h-2 w-2 rounded-full", dot)} />
         <span className="text-xs text-foreground">{label}</span>
@@ -256,68 +343,49 @@ function StatusRow({
   );
 }
 
-function RecentErrors() {
+function RecentIssues({ rows }: { rows: RecentIssue[] }) {
   return (
     <section className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
       <header className="flex items-center gap-2 border-b border-border px-4 py-3">
         <Warning size={14} className="text-destructive" />
-        <h2 className="text-xs font-semibold text-foreground">Recent errors</h2>
+        <h2 className="text-xs font-semibold text-foreground">Recent issues</h2>
       </header>
 
-      <ul className="flex flex-col">
-        <ErrorEntry
-          source="auth-service"
-          severity="error"
-          message="Connection refused to redis:6379"
-          time="10m ago"
-        />
-        <ErrorEntry
-          source="system"
-          severity="warning"
-          message="High memory usage detected"
-          time="2h ago"
-        />
-        <ErrorEntry
-          source="frontend-web"
-          severity="error"
-          message="Build exited with code 1: missing module 'react-dom/client'"
-          time="3h ago"
-        />
-      </ul>
+      {rows.length === 0 ? (
+        <EmptyState message="No failed deployments or domain errors." />
+      ) : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <IssueEntry key={row.id} row={row} />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
 
-function ErrorEntry({
-  source,
-  severity,
-  message,
-  time,
-}: {
-  source: string;
-  severity: "error" | "warning";
-  message: string;
-  time: string;
-}) {
+function IssueEntry({ row }: { row: RecentIssue }) {
   const sourceColor =
-    severity === "error" ? "text-destructive" : "text-yellow-500";
+    row.severity === "error" ? "text-destructive" : "text-yellow-500";
 
   return (
-    <li className="flex cursor-pointer flex-col gap-1.5 border-b border-border px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/40">
-      <div className="flex items-center justify-between">
-        <span className={cn("text-xs font-medium", sourceColor)}>{source}</span>
-        <span className="font-mono text-[10px] text-muted-foreground">
-          {time}
+    <li className="flex flex-col gap-1.5 border-b border-border px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/40">
+      <div className="flex items-center justify-between gap-3">
+        <span className={cn("truncate text-xs font-medium", sourceColor)}>
+          {row.source}
+        </span>
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+          {row.time}
         </span>
       </div>
       <p className="truncate font-mono text-[11px] text-muted-foreground">
-        {message}
+        {row.message}
       </p>
     </li>
   );
 }
 
-function DomainsPreview({ domains }: { domains: DomainSummary[] }) {
+function DomainsPreview({ domains }: { domains: Domain[] }) {
   return (
     <section className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -334,42 +402,81 @@ function DomainsPreview({ domains }: { domains: DomainSummary[] }) {
         </Link>
       </header>
 
-      <ul className="flex flex-col">
-        {domains.map((domain) => (
-          <li
-            key={domain.id}
-            className="grid cursor-pointer grid-cols-[1fr_auto_auto_auto] items-center gap-6 border-b border-border px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/40"
-          >
-            <div className="flex flex-col">
-              <span className="font-mono text-sm text-foreground">
-                {domain.domain}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {domain.projectName ?? "Unassigned"}
-              </span>
-            </div>
+      {domains.length === 0 ? (
+        <EmptyState message="No custom domains yet." />
+      ) : (
+        <ul className="flex flex-col">
+          {domains.map((domain) => (
+            <li
+              key={domain.id}
+              className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-6 border-b border-border px-4 py-3 transition-colors last:border-b-0 hover:bg-secondary/40"
+            >
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate font-mono text-sm text-foreground">
+                  {domain.domain}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {domain.projectName ?? "Unassigned"}
+                </span>
+              </div>
 
-            <DomainStatusPill status={domain.status} />
+              <DomainStatusPill status={domain.status} />
 
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck
-                size={12}
-                weight={domain.sslStatus === "active" ? "fill" : "regular"}
-                className={cn(
-                  domain.sslStatus === "active"
-                    ? "text-chart-2"
-                    : "text-muted-foreground",
-                )}
-              />
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {domain.sslStatus}
-              </span>
-            </div>
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck
+                  size={12}
+                  weight={domain.sslStatus === "active" ? "fill" : "regular"}
+                  className={cn(
+                    domain.sslStatus === "active"
+                      ? "text-chart-2"
+                      : "text-muted-foreground",
+                  )}
+                />
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {domain.sslStatus}
+                </span>
+              </div>
 
-            <CaretRight size={14} className="text-muted-foreground" />
-          </li>
-        ))}
-      </ul>
+              <CaretRight size={14} className="text-muted-foreground" />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
+}
+
+function EmptyState({ message }: { message: string }) {
+  return (
+    <div className="flex min-h-32 items-center justify-center px-4 py-8 text-center text-sm text-muted-foreground">
+      {message}
+    </div>
+  );
+}
+
+function buildRecentIssues(
+  deployments: DeploymentWithProject[],
+  domains: Domain[],
+): RecentIssue[] {
+  const failedDeployments = deployments
+    .filter((deployment) => deployment.status === "failed")
+    .map((deployment) => ({
+      id: deployment.id,
+      source: deployment.projectName,
+      severity: "error" as const,
+      message: deployment.error ?? "Deployment failed",
+      time: formatRelativeTime(deployment.updatedAt),
+    }));
+
+  const domainIssues = domains
+    .filter((domain) => domain.lastError)
+    .map((domain) => ({
+      id: domain.id,
+      source: domain.domain,
+      severity: domain.status === "failed" ? ("error" as const) : ("warning" as const),
+      message: domain.lastError ?? "Domain needs attention",
+      time: formatRelativeTime(domain.updatedAt),
+    }));
+
+  return [...failedDeployments, ...domainIssues];
 }

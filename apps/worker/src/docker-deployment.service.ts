@@ -44,8 +44,28 @@ function installGitScript(): string {
   ].join("\n");
 }
 
+function runWithHeartbeatScript(): string {
+  return [
+    "run_with_heartbeat() {",
+    '  title="$1"',
+    "  shift",
+    '  echo "$title"',
+    "  \"$@\" &",
+    "  command_pid=$!",
+    "  while kill -0 \"$command_pid\" >/dev/null 2>&1; do",
+    "    sleep 20",
+    "    if kill -0 \"$command_pid\" >/dev/null 2>&1; then",
+    '      echo "Still running: $title"',
+    "    fi",
+    "  done",
+    "  wait \"$command_pid\"",
+    "}",
+  ].join("\n");
+}
+
 function installScript(): string[] {
   return [
+    runWithHeartbeatScript(),
     `INSTALL_DIR="$APP_DIR"`,
     `if [ -f "$APP_DIR/pnpm-lock.yaml" ] || [ -f "$APP_DIR/yarn.lock" ] || [ -f "$APP_DIR/package-lock.json" ] || [ -f "$APP_DIR/package.json" ]; then`,
     `  INSTALL_DIR="$APP_DIR"`,
@@ -54,7 +74,16 @@ function installScript(): string[] {
     "fi",
     `cd "$INSTALL_DIR"`,
     `echo "Installing dependencies in $INSTALL_DIR"`,
-    "if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then yarn install --frozen-lockfile; elif [ -f package-lock.json ]; then npm ci; else npm install; fi",
+    "if [ -f pnpm-lock.yaml ]; then",
+    '  run_with_heartbeat "Running pnpm install --frozen-lockfile" pnpm install --frozen-lockfile',
+    "elif [ -f yarn.lock ]; then",
+    '  run_with_heartbeat "Running yarn install --frozen-lockfile" yarn install --frozen-lockfile',
+    "elif [ -f package-lock.json ]; then",
+    '  run_with_heartbeat "Running npm ci --no-audit --no-fund --foreground-scripts" npm ci --no-audit --no-fund --foreground-scripts',
+    "else",
+    '  run_with_heartbeat "Running npm install --no-audit --no-fund --foreground-scripts" npm install --no-audit --no-fund --foreground-scripts',
+    "fi",
+    "echo \"Dependency installation finished\"",
   ];
 }
 

@@ -5,6 +5,7 @@ import type {
   DeploymentPatch,
   DeploymentRecord,
   ProjectRecord,
+  UpdateProjectInput,
 } from "./project.types.js";
 
 function createId(prefix: string): string {
@@ -189,6 +190,22 @@ export const projectRepository = {
     return rows[0] ?? null;
   },
 
+  async findDeploymentByIdAndProject(
+    id: string,
+    projectId: string,
+  ): Promise<DeploymentRecord | null> {
+    const rows = await query<DeploymentRecord>(
+      `
+        ${deploymentSelect}
+        WHERE id = $1
+          AND "projectId" = $2
+      `,
+      [id, projectId],
+    );
+
+    return rows[0] ?? null;
+  },
+
   async findDeploymentsByProject(
     projectId: string,
   ): Promise<DeploymentRecord[]> {
@@ -253,6 +270,69 @@ export const projectRepository = {
     `);
 
     return new Map(rows.map((row) => [row.projectId, row]));
+  },
+
+  async updateProject(
+    id: string,
+    input: UpdateProjectInput,
+  ): Promise<ProjectRecord | null> {
+    const assignments: string[] = [];
+    const values: Array<string | number> = [id];
+
+    function addAssignment(column: string, value: string | number): void {
+      values.push(value);
+      assignments.push(`${column} = $${values.length}`);
+    }
+
+    if (input.name !== undefined) {
+      addAssignment("name", input.name);
+    }
+
+    if (input.repositoryUrl !== undefined) {
+      addAssignment('"repositoryUrl"', input.repositoryUrl);
+    }
+
+    if (input.rootDirectory !== undefined) {
+      addAssignment('"rootDirectory"', input.rootDirectory);
+    }
+
+    if (input.buildCommand !== undefined) {
+      addAssignment('"buildCommand"', input.buildCommand);
+    }
+
+    if (input.startCommand !== undefined) {
+      addAssignment('"startCommand"', input.startCommand);
+    }
+
+    if (input.environmentVariables !== undefined) {
+      addAssignment('"environmentVariables"', input.environmentVariables);
+    }
+
+    if (input.port !== undefined) {
+      addAssignment("port", input.port);
+    }
+
+    if (input.domain !== undefined) {
+      addAssignment("domain", input.domain);
+    }
+
+    if (assignments.length === 0) {
+      return this.findProjectById(id);
+    }
+
+    const rows = await query<ProjectRecord>(
+      `
+        UPDATE "Project"
+        SET
+          ${assignments.join(",\n          ")},
+          "updatedAt" = NOW()
+        WHERE id = $1
+        ${projectReturning}
+      `,
+      values,
+    );
+
+    return rows[0] ?? null;
   },
 
   async updateDeployment(

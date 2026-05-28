@@ -40,6 +40,8 @@ export type CreateProjectInput = {
   domain: string;
 };
 
+export type UpdateProjectInput = Partial<CreateProjectInput>;
+
 export type DeploymentPatch = Partial<
   Pick<
     DeploymentRecord,

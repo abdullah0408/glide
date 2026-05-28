@@ -170,6 +170,7 @@ Important variables:
 | `CADDY_SITES_DIR`             | Directory where generated Caddy site files are written.                                       |
 | `CADDY_CONTAINER_NAME`        | Caddy container name used for validation/reload commands.                                     |
 | `CADDY_CONFIG_PATH`           | Caddy config path inside the Caddy container.                                                 |
+| `CADDY_UPSTREAM_HOST`         | Hostname Caddy uses to reach published deployment ports. Defaults to `host.docker.internal`.  |
 | `SSL_POLL_INTERVAL_MS`        | Delay between HTTPS readiness checks.                                                         |
 | `SSL_MAX_ATTEMPTS`            | Maximum HTTPS checks before marking SSL failed.                                               |
 | `DNS_TIMEOUT_MS`              | DNS lookup timeout for domain validation.                                                     |

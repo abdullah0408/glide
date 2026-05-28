@@ -12,6 +12,7 @@ import { LoginPage } from "@/pages/login";
 import { LogsPage } from "@/pages/logs";
 import { MarketplacePage } from "@/pages/marketplace";
 import { NotFoundPage } from "@/pages/not-found";
+import { ProjectDetailPage } from "@/pages/project-detail";
 import { ProjectsPage } from "@/pages/projects";
 import { SettingsPage } from "@/pages/settings";
 import { SetupPage } from "@/pages/setup";
@@ -47,6 +48,7 @@ export function App() {
       >
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
         <Route path="/deployments" element={<DeploymentsPage />} />
         <Route path="/marketplace" element={<MarketplacePage />} />
         <Route path="/domains" element={<DomainsPage />} />

@@ -1,0 +1,693 @@
+import type { Deployment, DeploymentStatus, Project } from "@glide/shared";
+import {
+  ArrowClockwise,
+  ArrowLeft,
+  ArrowUpRight,
+  CircleNotch,
+  Copy,
+  GitCommit,
+  Globe,
+  PencilSimple,
+  Play,
+  Terminal,
+  Trash,
+  X,
+} from "@phosphor-icons/react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+
+import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
+import { FormAlert } from "@/components/ui/form-alert";
+import { FormField } from "@/components/ui/form-field";
+import { PageHeading } from "@/components/ui/page-heading";
+import { Th } from "@/components/ui/table-header";
+import { apiFetch } from "@/lib/api";
+import {
+  deploymentUrl,
+  errorMessage,
+  formatDateTime,
+  formatRelativeTime,
+  POLL_INTERVAL_MS,
+  projectUrl,
+  shortId,
+  shortSha,
+} from "@/lib/project-helpers";
+
+type ProjectFormState = {
+  name: string;
+  repositoryUrl: string;
+  rootDirectory: string;
+  buildCommand: string;
+  startCommand: string;
+  environmentVariables: string;
+  port: string;
+  domain: string;
+};
+
+export function ProjectDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const [project, setProject] = useState<Project | null>(null);
+  const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [activeDeploymentId, setActiveDeploymentId] = useState<string | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isDeploying, setIsDeploying] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!id) {
+      return;
+    }
+
+    try {
+      const [nextProject, nextDeployments] = await Promise.all([
+        apiFetch<Project>(`/projects/${id}`),
+        apiFetch<Deployment[]>(`/projects/${id}/deployments`),
+      ]);
+
+      setProject(nextProject);
+      setDeployments(nextDeployments);
+      setActiveDeploymentId((current) => {
+        if (current && nextDeployments.some((item) => item.id === current)) {
+          return current;
+        }
+
+        return nextDeployments[0]?.id ?? null;
+      });
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load project."));
+      setProject(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) {
+      navigate("/projects", { replace: true });
+      return;
+    }
+
+    void loadData();
+    const intervalId = window.setInterval(() => void loadData(), POLL_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [id, loadData, navigate]);
+
+  const activeDeployment = useMemo(
+    () =>
+      deployments.find((deployment) => deployment.id === activeDeploymentId) ??
+      null,
+    [activeDeploymentId, deployments],
+  );
+
+  async function deployProject() {
+    if (!id || isDeploying) {
+      return;
+    }
+
+    setIsDeploying(true);
+    setError(null);
+
+    try {
+      const deployment = await apiFetch<Deployment>(`/projects/${id}/deployments`, {
+        method: "POST",
+      });
+      setActiveDeploymentId(deployment.id);
+      await loadData();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to start deployment."));
+    } finally {
+      setIsDeploying(false);
+    }
+  }
+
+  async function deleteProject() {
+    if (!id || !project) {
+      return;
+    }
+
+    if (!window.confirm(`Delete "${project.name}"? This stops its containers.`)) {
+      return;
+    }
+
+    setIsDeleting(true);
+    setError(null);
+
+    try {
+      await apiFetch(`/projects/${id}`, { method: "DELETE" });
+      navigate("/projects", { replace: true });
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete project."));
+      setIsDeleting(false);
+    }
+  }
+
+  if (isLoading) {
+    return <LoadingState />;
+  }
+
+  if (!project) {
+    return (
+      <>
+        <PageHeading
+          eyebrow="Project"
+          title="Project not found"
+          description="The project may have been deleted or the API could not return it."
+        />
+        {error ? <FormAlert message={error} /> : null}
+        <Link
+          to="/projects"
+          className="inline-flex w-fit items-center gap-2 rounded-md border border-border bg-background px-4 py-2 text-sm text-foreground transition-colors hover:bg-secondary"
+        >
+          <ArrowLeft size={14} />
+          Back to projects
+        </Link>
+      </>
+    );
+  }
+
+  const status: DeploymentStatus = project.latestDeployment?.status ?? "stopped";
+  const endpoint = projectUrl(project);
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="Project"
+        title={project.name}
+        description={project.repositoryUrl}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void deployProject()}
+              disabled={isDeploying || isDeleting}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isDeploying ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : (
+                <Play size={13} weight="fill" />
+              )}
+              Deploy
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEdit(true)}
+              disabled={isDeleting}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <PencilSimple size={13} />
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => void deleteProject()}
+              disabled={isDeleting}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-destructive/40 bg-background px-4 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isDeleting ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : (
+                <Trash size={13} />
+              )}
+              Delete
+            </button>
+          </div>
+        }
+      />
+
+      {error ? <FormAlert message={error} /> : null}
+
+      <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
+        <div className="flex flex-col gap-4">
+          <ProjectSettings project={project} />
+          <DeploymentHistory
+            activeDeploymentId={activeDeploymentId}
+            deployments={deployments}
+            onSelect={setActiveDeploymentId}
+          />
+          <DeploymentLogs deployment={activeDeployment} />
+        </div>
+
+        <aside className="flex flex-col gap-4">
+          <StatusPanel
+            endpoint={endpoint}
+            project={project}
+            status={status}
+          />
+          <RuntimePanel deployment={activeDeployment} project={project} />
+        </aside>
+      </section>
+
+      {showEdit ? (
+        <EditProjectDialog
+          project={project}
+          onClose={() => setShowEdit(false)}
+          onSaved={() => void loadData()}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function ProjectSettings({ project }: { project: Project }) {
+  return (
+    <section className="rounded-md border border-border bg-background p-5">
+      <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+        Settings
+      </h2>
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Field label="Repository" value={project.repositoryUrl} />
+        <Field label="Root directory" value={project.rootDirectory} />
+        <Field label="Build command" value={project.buildCommand} />
+        <Field label="Start command" value={project.startCommand} />
+        <Field label="Container port" value={String(project.port)} />
+        <Field label="Domain" value={project.domain} />
+      </div>
+      {project.environmentVariables ? (
+        <div className="mt-4">
+          <p className="text-[11px] text-muted-foreground">
+            Environment variables
+          </p>
+          <pre className="mt-1 max-h-44 overflow-auto rounded-md border border-border bg-secondary/20 p-3 font-mono text-[11px] leading-relaxed text-foreground">
+            {project.environmentVariables}
+          </pre>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function DeploymentHistory({
+  activeDeploymentId,
+  deployments,
+  onSelect,
+}: {
+  activeDeploymentId: string | null;
+  deployments: Deployment[];
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <ArrowClockwise size={14} className="text-muted-foreground" />
+          <h2 className="text-xs font-semibold text-foreground">
+            Deployment history
+          </h2>
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {deployments.length} entries
+        </span>
+      </header>
+
+      {deployments.length === 0 ? (
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+          No deployments yet.
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border">
+                <Th>ID</Th>
+                <Th>Commit</Th>
+                <Th>Status</Th>
+                <Th>Runtime</Th>
+                <Th align="right">Updated</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {deployments.map((deployment) => (
+                <tr
+                  key={deployment.id}
+                  onClick={() => onSelect(deployment.id)}
+                  className={[
+                    "h-11 cursor-pointer border-b border-border transition-colors last:border-b-0 hover:bg-secondary/40",
+                    activeDeploymentId === deployment.id ? "bg-secondary/70" : "",
+                  ].join(" ")}
+                >
+                  <td className="px-4 py-2 font-mono text-[11px] text-muted-foreground">
+                    {shortId(deployment.id)}
+                  </td>
+                  <td className="px-4 py-2">
+                    <span className="inline-flex items-center gap-1 font-mono text-xs text-foreground">
+                      <GitCommit size={12} />
+                      {shortSha(deployment.commitSha)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    <DeploymentStatusBadge status={deployment.status} />
+                  </td>
+                  <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
+                    {deployment.hostPort ? `:${deployment.hostPort}` : "pending"}
+                  </td>
+                  <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground">
+                    {formatRelativeTime(deployment.updatedAt)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DeploymentLogs({ deployment }: { deployment: Deployment | null }) {
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Terminal size={14} className="text-muted-foreground" />
+          <h2 className="text-xs font-semibold text-foreground">
+            Deployment logs
+          </h2>
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {deployment ? shortId(deployment.id) : "none"}
+        </span>
+      </header>
+      <pre className="max-h-[460px] min-h-64 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400">
+        {deployment?.logs || "No logs yet."}
+      </pre>
+    </section>
+  );
+}
+
+function StatusPanel({
+  endpoint,
+  project,
+  status,
+}: {
+  endpoint: string;
+  project: Project;
+  status: DeploymentStatus;
+}) {
+  return (
+    <section className="rounded-md border border-border bg-background p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+          Current state
+        </h2>
+        <DeploymentStatusBadge status={status} />
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3">
+        <EndpointRow label="Primary URL" url={endpoint} />
+        <Field label="Project created" value={formatDateTime(project.createdAt)} />
+        <Field label="Last updated" value={formatDateTime(project.updatedAt)} />
+      </div>
+    </section>
+  );
+}
+
+function RuntimePanel({
+  deployment,
+  project,
+}: {
+  deployment: Deployment | null;
+  project: Project;
+}) {
+  const directUrl = deployment ? deploymentUrl(deployment) : null;
+
+  return (
+    <section className="rounded-md border border-border bg-background p-5">
+      <div className="flex items-center gap-2">
+        <Globe size={14} className="text-muted-foreground" />
+        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+          Runtime
+        </h2>
+      </div>
+      <div className="mt-4 flex flex-col gap-3">
+        {directUrl ? <EndpointRow label="Direct runtime" url={directUrl} /> : null}
+        <EndpointRow label="Project domain" url={project.url} />
+        <Field
+          label="Container"
+          value={deployment?.containerName ?? "Not running yet"}
+        />
+        <Field label="Image" value={deployment?.imageTag ?? "Pending"} />
+      </div>
+    </section>
+  );
+}
+
+function EndpointRow({ label, url }: { label: string; url: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
+
+  return (
+    <div className="rounded-md border border-border bg-secondary/20 p-3">
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] font-medium text-muted-foreground">
+          {label}
+        </span>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="ml-auto rounded-sm p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          aria-label={`Copy ${label}`}
+        >
+          <Copy size={12} weight={copied ? "fill" : "regular"} />
+        </button>
+      </div>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-1 flex min-w-0 items-center gap-1 font-mono text-xs text-foreground hover:underline"
+      >
+        <span className="truncate">{url}</span>
+        <ArrowUpRight size={10} className="shrink-0" />
+      </a>
+    </div>
+  );
+}
+
+function EditProjectDialog({
+  project,
+  onClose,
+  onSaved,
+}: {
+  project: Project;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState<ProjectFormState>(() => ({
+    name: project.name,
+    repositoryUrl: project.repositoryUrl,
+    rootDirectory: project.rootDirectory,
+    buildCommand: project.buildCommand,
+    startCommand: project.startCommand,
+    environmentVariables: project.environmentVariables,
+    port: String(project.port),
+    domain: project.domain,
+  }));
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  function updateField(field: keyof ProjectFormState, value: string) {
+    setForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  async function saveProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSubmitting) {
+      return;
+    }
+
+    setError(null);
+    setIsSubmitting(true);
+
+    try {
+      await apiFetch<Project>(`/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(projectPayload(form)),
+      });
+
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to update project."));
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-background/80 px-4 py-10 backdrop-blur-sm">
+      <form
+        onSubmit={saveProject}
+        className="flex w-full max-w-2xl flex-col gap-5 rounded-md border border-border bg-background p-5 shadow-xl"
+      >
+        <header className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">
+              Edit Project
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              New settings apply to the next deployment.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            aria-label="Close"
+          >
+            <X size={14} />
+          </button>
+        </header>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <FormField
+            label="Name"
+            value={form.name}
+            onChange={(event) => updateField("name", event.target.value)}
+            required
+          />
+          <FormField
+            label="Repository URL"
+            value={form.repositoryUrl}
+            onChange={(event) =>
+              updateField("repositoryUrl", event.target.value)
+            }
+            required
+          />
+          <FormField
+            label="Root directory"
+            value={form.rootDirectory}
+            onChange={(event) =>
+              updateField("rootDirectory", event.target.value)
+            }
+          />
+          <FormField
+            label="Domain"
+            value={form.domain}
+            onChange={(event) => updateField("domain", event.target.value)}
+            required
+          />
+          <FormField
+            label="Build command"
+            value={form.buildCommand}
+            onChange={(event) => updateField("buildCommand", event.target.value)}
+            required
+          />
+          <FormField
+            label="Start command"
+            value={form.startCommand}
+            onChange={(event) => updateField("startCommand", event.target.value)}
+            required
+          />
+          <FormField
+            label="Container port"
+            type="number"
+            min={1}
+            max={65535}
+            value={form.port}
+            onChange={(event) => updateField("port", event.target.value)}
+            required
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="edit-env"
+            className="text-sm font-medium leading-none text-foreground"
+          >
+            Environment variables
+          </label>
+          <textarea
+            id="edit-env"
+            rows={4}
+            value={form.environmentVariables}
+            onChange={(event) =>
+              updateField("environmentVariables", event.target.value)
+            }
+            className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+          />
+        </div>
+
+        {error ? <FormAlert message={error} /> : null}
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSubmitting ? (
+              <CircleNotch size={14} className="animate-spin" />
+            ) : null}
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-[11px] text-muted-foreground">{label}</span>
+      <span className="truncate font-mono text-xs text-foreground">{value}</span>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <section className="flex min-h-[520px] items-center justify-center rounded-md border border-border bg-background">
+      <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+        <CircleNotch size={14} className="animate-spin" />
+        Loading project
+      </span>
+    </section>
+  );
+}
+
+function projectPayload(form: ProjectFormState): Record<string, unknown> {
+  return {
+    name: form.name.trim(),
+    repositoryUrl: form.repositoryUrl.trim(),
+    rootDirectory: form.rootDirectory.trim() || ".",
+    buildCommand: form.buildCommand.trim(),
+    startCommand: form.startCommand.trim(),
+    environmentVariables: form.environmentVariables,
+    port: Number(form.port),
+    domain: form.domain.trim(),
+  };
+}

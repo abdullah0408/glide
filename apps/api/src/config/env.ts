@@ -42,6 +42,7 @@ export const env = {
     process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
   caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
   caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
+  caddyUpstreamHost: process.env.CADDY_UPSTREAM_HOST ?? "host.docker.internal",
   deploymentReposDir:
     process.env.DEPLOYMENT_REPOS_DIR ?? resolve(rootDir, "storage/repos"),
   deploymentDockerNetwork:

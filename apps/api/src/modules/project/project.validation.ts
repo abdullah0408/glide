@@ -1,6 +1,6 @@
 import { domainToASCII } from "node:url";
 import { normalizeDomain } from "../domain/domain.validation.js";
-import type { CreateProjectInput } from "./project.types.js";
+import type { CreateProjectInput, UpdateProjectInput } from "./project.types.js";
 
 const DEFAULT_BUILD_COMMAND = "npm run build";
 const DEFAULT_START_COMMAND = "npm run start";
@@ -14,6 +14,16 @@ type ValidationResult =
   | {
       success: true;
       data: CreateProjectInput;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+type UpdateValidationResult =
+  | {
+      success: true;
+      data: UpdateProjectInput;
     }
   | {
       success: false;
@@ -132,6 +142,10 @@ export function validateCreateProject(
   body: unknown,
   baseDomain: string,
 ): ValidationResult {
+  if (!body || typeof body !== "object") {
+    return { success: false, error: "Body must be an object" };
+  }
+
   const data = body as Record<string, unknown>;
 
   try {
@@ -172,6 +186,79 @@ export function validateCreateProject(
     return {
       success: false,
       error: error instanceof Error ? error.message : "invalid project",
+    };
+  }
+}
+
+export function validateUpdateProject(body: unknown): UpdateValidationResult {
+  if (!body || typeof body !== "object") {
+    return { success: false, error: "Body must be an object" };
+  }
+
+  const data = body as Record<string, unknown>;
+  const input: UpdateProjectInput = {};
+
+  try {
+    if (data.name !== undefined) {
+      input.name = normalizeText(data.name, "name");
+    }
+
+    if (data.repositoryUrl !== undefined) {
+      const repositoryUrl = normalizeText(data.repositoryUrl, "repositoryUrl");
+
+      if (!GIT_URL_PATTERN.test(repositoryUrl)) {
+        throw new Error("repositoryUrl must be a GitHub repository URL");
+      }
+
+      input.repositoryUrl = repositoryUrl;
+    }
+
+    if (data.rootDirectory !== undefined) {
+      input.rootDirectory = normalizeRootDirectory(data.rootDirectory);
+    }
+
+    if (data.buildCommand !== undefined) {
+      input.buildCommand = normalizeCommand(
+        data.buildCommand,
+        DEFAULT_BUILD_COMMAND,
+        "buildCommand",
+      );
+    }
+
+    if (data.startCommand !== undefined) {
+      input.startCommand = normalizeCommand(
+        data.startCommand,
+        DEFAULT_START_COMMAND,
+        "startCommand",
+      );
+    }
+
+    if (data.environmentVariables !== undefined) {
+      input.environmentVariables = normalizeEnvironmentVariables(
+        data.environmentVariables,
+      );
+    }
+
+    if (data.port !== undefined) {
+      input.port = normalizePort(data.port);
+    }
+
+    if (data.domain !== undefined) {
+      input.domain = normalizeDomain(normalizeText(data.domain, "domain"));
+    }
+
+    if (Object.keys(input).length === 0) {
+      return { success: false, error: "At least one field is required" };
+    }
+
+    return {
+      success: true,
+      data: input,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "invalid project update",
     };
   }
 }

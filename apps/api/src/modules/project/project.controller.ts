@@ -7,12 +7,17 @@ import {
 } from "./project-detection.service.js";
 import { validateDetectFrameworkRequest } from "./project-detection.validation.js";
 import { projectService } from "./project.service.js";
-import { validateCreateProject } from "./project.validation.js";
+import {
+  validateCreateProject,
+  validateUpdateProject,
+} from "./project.validation.js";
 
 type ProjectController = {
   create: RequestHandler;
   detectFramework: RequestHandler;
   getAll: RequestHandler;
+  getOne: RequestHandler;
+  update: RequestHandler;
   deploy: RequestHandler;
   getDeployments: RequestHandler;
   getDeployment: RequestHandler;
@@ -77,6 +82,64 @@ export const projectController: ProjectController = {
     }
   },
 
+  getOne: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const project = await projectService.getProjectById(id);
+
+      if (!project) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, project);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  update: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const validation = validateUpdateProject(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.updateProject(id, validation.data);
+
+      if (!result.ok) {
+        response
+          .status(result.reason === "domain_exists" ? 409 : 404)
+          .json({
+            error:
+              result.reason === "domain_exists"
+                ? "Project domain already exists"
+                : "Project not found",
+          });
+        return;
+      }
+
+      sendSuccess(response, result.project);
+    } catch (error) {
+      next(error);
+    }
+  },
+
   deploy: async (request, response, next) => {
     try {
       const { id } = request.params;
@@ -109,6 +172,12 @@ export const projectController: ProjectController = {
       }
 
       const deployments = await projectService.getDeployments(id);
+
+      if (!deployments) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
       sendSuccess(response, deployments);
     } catch (error) {
       next(error);
@@ -117,14 +186,19 @@ export const projectController: ProjectController = {
 
   getDeployment: async (request, response, next) => {
     try {
-      const { deploymentId } = request.params;
+      const { id, deploymentId } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
 
       if (!deploymentId) {
         response.status(400).json({ error: "deploymentId is required" });
         return;
       }
 
-      const deployment = await projectService.getDeployment(deploymentId);
+      const deployment = await projectService.getDeployment(id, deploymentId);
 
       if (!deployment) {
         response.status(404).json({ error: "Deployment not found" });

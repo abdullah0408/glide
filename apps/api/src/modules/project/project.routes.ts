@@ -10,6 +10,7 @@ projectRoutes.use(requireAuth);
 
 projectRoutes.post("/", projectController.create);
 projectRoutes.get("/", projectController.getAll);
+projectRoutes.patch("/:id", projectController.update);
 projectRoutes.delete("/:id", projectController.remove);
 projectRoutes.post("/:id/deployments", projectController.deploy);
 projectRoutes.get("/:id/deployments", projectController.getDeployments);
@@ -17,3 +18,4 @@ projectRoutes.get(
   "/:id/deployments/:deploymentId",
   projectController.getDeployment,
 );
+projectRoutes.get("/:id", projectController.getOne);

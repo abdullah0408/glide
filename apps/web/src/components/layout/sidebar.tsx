@@ -53,10 +53,13 @@ export function Sidebar() {
       </div>
 
       <div className="mb-4 px-4">
-        <button className="flex w-full items-center justify-center gap-2 rounded-md bg-foreground py-2 text-sm font-medium text-background transition-opacity hover:opacity-90">
+        <RouterNavLink
+          to="/projects?new=1"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-foreground py-2 text-sm font-medium text-background transition-opacity hover:opacity-90"
+        >
           <Plus size={14} weight="bold" />
           New Project
-        </button>
+        </RouterNavLink>
       </div>
 
       <nav className="mt-2 flex-1 overflow-y-auto">

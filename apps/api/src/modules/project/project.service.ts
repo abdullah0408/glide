@@ -15,6 +15,7 @@ import type {
   CreateProjectInput,
   DeploymentRecord,
   ProjectRecord,
+  UpdateProjectInput,
 } from "./project.types.js";
 
 const execFileAsync = promisify(execFile);
@@ -161,8 +162,6 @@ function toProjectResponse(
   project: ProjectRecord,
   latestDeployment: DeploymentRecord | null,
 ): Project {
-  const activeUrl = localhostUrl(latestDeployment?.hostPort ?? null);
-
   return {
     id: project.id,
     name: project.name,
@@ -172,13 +171,23 @@ function toProjectResponse(
     startCommand: project.startCommand,
     environmentVariables: project.environmentVariables,
     port: project.port,
-    domain: activeUrl ? activeUrl.replace(/^https?:\/\//, "") : project.domain,
-    url: activeUrl ?? caddyUrl(project.domain),
+    domain: project.domain,
+    url: caddyUrl(project.domain),
     latestDeployment: toDeploymentSummary(latestDeployment),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
   };
 }
+
+type UpdateProjectResult =
+  | {
+      ok: true;
+      project: Project;
+    }
+  | {
+      ok: false;
+      reason: "project_not_found" | "domain_exists";
+    };
 
 async function failDeployment(
   deploymentId: string,
@@ -233,14 +242,39 @@ export const projectService = {
     );
   },
 
-  async getDeployments(projectId: string): Promise<Deployment[]> {
+  async getProjectById(projectId: string): Promise<Project | null> {
+    const [project, latestDeployment] = await Promise.all([
+      projectRepository.findProjectById(projectId),
+      projectRepository.findLatestDeployment(projectId),
+    ]);
+
+    if (!project) {
+      return null;
+    }
+
+    return toProjectResponse(project, latestDeployment);
+  },
+
+  async getDeployments(projectId: string): Promise<Deployment[] | null> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return null;
+    }
+
     const deployments =
       await projectRepository.findDeploymentsByProject(projectId);
     return deployments.map(toDeploymentResponse);
   },
 
-  async getDeployment(id: string): Promise<Deployment | null> {
-    const deployment = await projectRepository.findDeploymentById(id);
+  async getDeployment(
+    projectId: string,
+    deploymentId: string,
+  ): Promise<Deployment | null> {
+    const deployment = await projectRepository.findDeploymentByIdAndProject(
+      deploymentId,
+      projectId,
+    );
     return deployment ? toDeploymentResponse(deployment) : null;
   },
 
@@ -285,6 +319,45 @@ export const projectService = {
     }
 
     return toProjectResponse(deleted, latestDeployment);
+  },
+
+  async updateProject(
+    projectId: string,
+    input: UpdateProjectInput,
+  ): Promise<UpdateProjectResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    if (input.domain && input.domain !== project.domain) {
+      const [existingProject, existingDomain] = await Promise.all([
+        projectRepository.findProjectByDomain(input.domain),
+        domainRepository.findByDomain(input.domain),
+      ]);
+
+      if (
+        (existingProject && existingProject.id !== project.id) ||
+        existingDomain
+      ) {
+        return { ok: false, reason: "domain_exists" };
+      }
+    }
+
+    const updated = await projectRepository.updateProject(projectId, input);
+
+    if (!updated) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    const latestDeployment =
+      await projectRepository.findLatestDeployment(projectId);
+
+    return {
+      ok: true,
+      project: toProjectResponse(updated, latestDeployment),
+    };
   },
 
   startDeployment(deployment: DeploymentRecord): void {

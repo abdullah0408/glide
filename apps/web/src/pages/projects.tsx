@@ -1,32 +1,161 @@
+import type { DeploymentStatus, FrameworkDetectionResult, Project } from "@glide/shared";
 import {
   ArrowUpRight,
+  CircleNotch,
+  Copy,
+  FolderSimple,
   GitBranch,
+  GitCommit,
   Globe,
   MagnifyingGlass,
+  Play,
   Plus,
+  Sparkle,
+  Trash,
+  X,
+  type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
-import { Link } from "react-router";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
+import { FormAlert } from "@/components/ui/form-alert";
+import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
-import { mockProjects } from "@/lib/mock-data";
+import { apiFetch } from "@/lib/api";
+import {
+  errorMessage,
+  formatRelativeTime,
+  POLL_INTERVAL_MS,
+  projectUrl,
+  shortSha,
+} from "@/lib/project-helpers";
+
+type ProjectFormState = {
+  name: string;
+  repositoryUrl: string;
+  rootDirectory: string;
+  buildCommand: string;
+  startCommand: string;
+  environmentVariables: string;
+  port: string;
+  domain: string;
+};
+
+const emptyForm: ProjectFormState = {
+  name: "",
+  repositoryUrl: "",
+  rootDirectory: "",
+  buildCommand: "",
+  startCommand: "",
+  environmentVariables: "",
+  port: "",
+  domain: "",
+};
 
 export function ProjectsPage() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const nextProjects = await apiFetch<Project[]>("/projects");
+      setProjects(nextProjects);
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load projects."));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProjects();
+    const intervalId = window.setInterval(() => void loadProjects(), POLL_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [loadProjects]);
+
+  useEffect(() => {
+    if (searchParams.get("new") === "1") {
+      setShowCreate(true);
+    }
+  }, [searchParams]);
+
+  const filteredProjects = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) {
+      return projects;
+    }
+
+    return projects.filter((project) =>
+      [project.name, project.repositoryUrl, project.domain]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [projects, search]);
+
+  async function deployProject(project: Project) {
+    setBusyProjectId(project.id);
+    setError(null);
+
+    try {
+      await apiFetch(`/projects/${project.id}/deployments`, { method: "POST" });
+      await loadProjects();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to start deployment."));
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
+  async function deleteProject(project: Project) {
+    if (!window.confirm(`Delete "${project.name}"? This stops its containers.`)) {
+      return;
+    }
+
+    setBusyProjectId(project.id);
+    setError(null);
+
+    try {
+      await apiFetch(`/projects/${project.id}`, { method: "DELETE" });
+      await loadProjects();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete project."));
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
   return (
     <>
       <PageHeading
         eyebrow="Resources"
         title="Projects"
-        description="Every Git repository Glide is keeping alive on this cluster."
+        description="Every Git repository Glide is building, running, and routing on this machine."
         action={
-          <button className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95">
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
+          >
             <Plus size={14} weight="bold" />
             New Project
           </button>
         }
       />
 
-      <section className="flex items-center gap-3">
+      {error ? (
+        <FormAlert message={error} />
+      ) : null}
+
+      <section className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-md">
           <MagnifyingGlass
             size={14}
@@ -34,53 +163,536 @@ export function ProjectsPage() {
           />
           <input
             type="text"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
             placeholder="Filter projects..."
             className="w-full rounded-md border border-border bg-background py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
           />
         </div>
         <span className="font-mono text-[11px] text-muted-foreground">
-          {mockProjects.length} total
+          {filteredProjects.length} / {projects.length} total
         </span>
       </section>
 
-      <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {mockProjects.map((project) => (
-          <Link
-            key={project.id}
-            to={`/projects/${project.id}`}
-            className="group flex flex-col gap-4 rounded-md border border-border bg-background p-5 transition-colors hover:border-foreground"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex flex-col">
-                <span className="text-sm font-semibold text-foreground">
-                  {project.name}
-                </span>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {project.repository}
-                </span>
-              </div>
-              <ArrowUpRight
-                size={16}
-                className="text-muted-foreground transition-colors group-hover:text-foreground"
-              />
-            </div>
+      {isLoading && projects.length === 0 ? (
+        <LoadingState label="Loading projects" />
+      ) : filteredProjects.length === 0 ? (
+        <EmptyProjects
+          hasProjects={projects.length > 0}
+          search={search}
+          onCreate={() => setShowCreate(true)}
+        />
+      ) : (
+        <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {filteredProjects.map((project) => (
+            <ProjectCard
+              key={project.id}
+              project={project}
+              isBusy={busyProjectId === project.id}
+              onDelete={() => void deleteProject(project)}
+              onDeploy={() => void deployProject(project)}
+            />
+          ))}
+        </section>
+      )}
 
-            <div className="flex items-center justify-between border-t border-border pt-3">
-              <div className="flex items-center gap-3 text-[11px] font-mono text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <GitBranch size={12} />
-                  {project.branch}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Globe size={12} />
-                  {project.domain}
-                </span>
-              </div>
-              <DeploymentStatusBadge status={project.status} />
-            </div>
-          </Link>
-        ))}
-      </section>
+      {showCreate ? (
+        <CreateProjectDialog
+          onClose={() => {
+            setShowCreate(false);
+            if (searchParams.get("new") === "1") {
+              setSearchParams({});
+            }
+          }}
+          onCreated={() => void loadProjects()}
+        />
+      ) : null}
     </>
   );
+}
+
+function ProjectCard({
+  project,
+  isBusy,
+  onDelete,
+  onDeploy,
+}: {
+  project: Project;
+  isBusy: boolean;
+  onDelete: () => void;
+  onDeploy: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const status: DeploymentStatus = project.latestDeployment?.status ?? "stopped";
+  const url = projectUrl(project);
+
+  async function copyUrl() {
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
+
+  return (
+    <article className="group flex min-h-52 flex-col gap-4 rounded-md border border-border bg-background p-5 transition-colors hover:border-foreground">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col">
+          <Link
+            to={`/projects/${project.id}`}
+            className="truncate text-sm font-semibold text-foreground hover:underline"
+          >
+            {project.name}
+          </Link>
+          <span className="truncate font-mono text-[11px] text-muted-foreground">
+            {project.repositoryUrl}
+          </span>
+        </div>
+        <Link
+          to={`/projects/${project.id}`}
+          className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          aria-label={`Open ${project.name}`}
+        >
+          <ArrowUpRight size={16} />
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-secondary/20 p-3 text-[11px]">
+        <Meta icon={Globe} label="Domain" value={project.domain} />
+        <Meta icon={GitCommit} label="Commit" value={shortSha(project.latestDeployment?.commitSha ?? null)} />
+        <Meta icon={GitBranch} label="Port" value={project.latestDeployment?.hostPort ? `:${project.latestDeployment.hostPort}` : `:${project.port}`} />
+        <Meta label="Updated" value={formatRelativeTime(project.updatedAt)} />
+      </div>
+
+      <div className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2">
+        <Globe size={13} className="shrink-0 text-muted-foreground" />
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="truncate font-mono text-[11px] text-foreground hover:underline"
+        >
+          {url}
+        </a>
+        <button
+          type="button"
+          onClick={() => void copyUrl()}
+          className="ml-auto shrink-0 rounded-sm p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+          aria-label="Copy project URL"
+        >
+          {copied ? <Sparkle size={12} weight="fill" /> : <Copy size={12} />}
+        </button>
+      </div>
+
+      <div className="mt-auto flex items-center justify-between border-t border-border pt-3">
+        <DeploymentStatusBadge status={status} />
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onDeploy}
+            disabled={isBusy}
+            className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Deploy ${project.name}`}
+          >
+            {isBusy ? (
+              <CircleNotch size={14} className="animate-spin" />
+            ) : (
+              <Play size={14} weight="fill" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={isBusy}
+            className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Delete ${project.name}`}
+          >
+            <Trash size={14} />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function Meta({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon?: PhosphorIcon;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        {Icon ? <Icon size={11} /> : null}
+        {label}
+      </span>
+      <span className="truncate font-mono text-foreground">{value}</span>
+    </div>
+  );
+}
+
+function CreateProjectDialog({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [form, setForm] = useState<ProjectFormState>(emptyForm);
+  const [detection, setDetection] = useState<FrameworkDetectionResult | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDetecting, setIsDetecting] = useState(false);
+
+  const canDetect = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(
+    form.repositoryUrl.trim(),
+  );
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  function updateField(field: keyof ProjectFormState, value: string) {
+    setForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  async function detectFramework() {
+    if (!canDetect || isDetecting) {
+      return;
+    }
+
+    setError(null);
+    setIsDetecting(true);
+
+    try {
+      const result = await apiFetch<FrameworkDetectionResult>(
+        "/projects/detect-framework",
+        {
+          method: "POST",
+          body: JSON.stringify({ repositoryUrl: form.repositoryUrl.trim() }),
+        },
+      );
+
+      setDetection(result);
+      setForm((current) => ({
+        ...current,
+        name: current.name || result.repository.name,
+        rootDirectory: current.rootDirectory || result.rootDirectory,
+        buildCommand: result.defaults.buildCommand ?? current.buildCommand,
+        startCommand: result.defaults.startCommand ?? current.startCommand,
+      }));
+    } catch (err) {
+      setError(errorMessage(err, "Unable to detect this repository."));
+    } finally {
+      setIsDetecting(false);
+    }
+  }
+
+  async function createProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSubmitting) {
+      return;
+    }
+
+    setError(null);
+    setIsSubmitting(true);
+
+    try {
+      await apiFetch<Project>("/projects", {
+        method: "POST",
+        body: JSON.stringify(projectPayload(form)),
+      });
+
+      onCreated();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to create project."));
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-background/80 px-4 py-10 backdrop-blur-sm">
+      <form
+        onSubmit={createProject}
+        className="flex w-full max-w-2xl flex-col gap-5 rounded-md border border-border bg-background p-5 shadow-xl"
+      >
+        <header className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">
+              New Project
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Glide will clone the repository, build it, and start a runtime
+              container.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            aria-label="Close"
+          >
+            <X size={14} />
+          </button>
+        </header>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto]">
+          <FormField
+            label="GitHub repository"
+            value={form.repositoryUrl}
+            onChange={(event) => {
+              updateField("repositoryUrl", event.target.value);
+              setDetection(null);
+            }}
+            placeholder="https://github.com/owner/repo"
+            required
+          />
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={() => void detectFramework()}
+              disabled={!canDetect || isDetecting}
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+            >
+              {isDetecting ? (
+                <CircleNotch size={14} className="animate-spin" />
+              ) : (
+                <Sparkle size={14} />
+              )}
+              Detect
+            </button>
+          </div>
+        </div>
+
+        {detection ? <DetectionSummary detection={detection} /> : null}
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <FormField
+            label="Name"
+            value={form.name}
+            onChange={(event) => updateField("name", event.target.value)}
+            placeholder="my-app"
+            required
+          />
+          <FormField
+            label="Root directory"
+            value={form.rootDirectory}
+            onChange={(event) =>
+              updateField("rootDirectory", event.target.value)
+            }
+            placeholder="."
+          />
+          <FormField
+            label="Build command"
+            value={form.buildCommand}
+            onChange={(event) => updateField("buildCommand", event.target.value)}
+            placeholder="npm run build"
+          />
+          <FormField
+            label="Start command"
+            value={form.startCommand}
+            onChange={(event) => updateField("startCommand", event.target.value)}
+            placeholder="npm run start"
+          />
+          <FormField
+            label="Container port"
+            type="number"
+            min={1}
+            max={65535}
+            value={form.port}
+            onChange={(event) => updateField("port", event.target.value)}
+            placeholder="3000"
+          />
+          <FormField
+            label="Domain"
+            value={form.domain}
+            onChange={(event) => updateField("domain", event.target.value)}
+            placeholder="app.example.com"
+            hint="Optional. Glide generates one when left blank."
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="project-env"
+            className="text-sm font-medium leading-none text-foreground"
+          >
+            Environment variables
+          </label>
+          <textarea
+            id="project-env"
+            rows={4}
+            value={form.environmentVariables}
+            onChange={(event) =>
+              updateField("environmentVariables", event.target.value)
+            }
+            placeholder={"KEY=value\nNEXT_PUBLIC_API_URL=https://example.com"}
+            className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+          />
+        </div>
+
+        {error ? <FormAlert message={error} /> : null}
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSubmitting ? (
+              <CircleNotch size={14} className="animate-spin" />
+            ) : (
+              <Plus size={14} weight="bold" />
+            )}
+            Create and Deploy
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function DetectionSummary({
+  detection,
+}: {
+  detection: FrameworkDetectionResult;
+}) {
+  return (
+    <section className="rounded-md border border-border bg-secondary/20 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-foreground">
+          {detection.repository.owner}/{detection.repository.name}
+        </span>
+        <span className="rounded-sm border border-border px-2 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+          {detection.repository.defaultBranch}
+        </span>
+        <span className="rounded-sm border border-border px-2 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+          {detection.packageManager}
+        </span>
+        {detection.framework ? (
+          <span className="rounded-sm bg-foreground px-2 py-0.5 text-[10px] font-medium uppercase text-background">
+            {detection.framework.name}
+          </span>
+        ) : (
+          <span className="rounded-sm border border-yellow-500/40 px-2 py-0.5 text-[10px] font-medium uppercase text-yellow-500">
+            No framework match
+          </span>
+        )}
+      </div>
+      {detection.warnings.length > 0 ? (
+        <ul className="mt-2 flex flex-col gap-1">
+          {detection.warnings.map((warning) => (
+            <li key={warning} className="text-[11px] text-yellow-500">
+              {warning}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function EmptyProjects({
+  hasProjects,
+  search,
+  onCreate,
+}: {
+  hasProjects: boolean;
+  search: string;
+  onCreate: () => void;
+}) {
+  return (
+    <section className="flex min-h-[320px] flex-col items-center justify-center gap-4 rounded-md border border-dashed border-border bg-background p-8 text-center">
+      <div className="flex size-10 items-center justify-center rounded-md border border-border text-muted-foreground">
+        {hasProjects ? <MagnifyingGlass size={18} /> : <FolderSimple size={18} />}
+      </div>
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">
+          {hasProjects ? "No matching projects" : "No projects yet"}
+        </h2>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          {hasProjects
+            ? `Nothing matched "${search.trim()}".`
+            : "Create a project from a GitHub repository and Glide will start the first deployment."}
+        </p>
+      </div>
+      {!hasProjects ? (
+        <button
+          type="button"
+          onClick={onCreate}
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+        >
+          <Plus size={14} weight="bold" />
+          New Project
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function LoadingState({ label }: { label: string }) {
+  return (
+    <section className="flex min-h-[320px] items-center justify-center rounded-md border border-border bg-background">
+      <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+        <CircleNotch size={14} className="animate-spin" />
+        {label}
+      </span>
+    </section>
+  );
+}
+
+function projectPayload(form: ProjectFormState): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    name: form.name.trim(),
+    repositoryUrl: form.repositoryUrl.trim(),
+  };
+
+  if (form.rootDirectory.trim()) {
+    payload.rootDirectory = form.rootDirectory.trim();
+  }
+
+  if (form.buildCommand.trim()) {
+    payload.buildCommand = form.buildCommand.trim();
+  }
+
+  if (form.startCommand.trim()) {
+    payload.startCommand = form.startCommand.trim();
+  }
+
+  if (form.environmentVariables.trim()) {
+    payload.environmentVariables = form.environmentVariables.trim();
+  }
+
+  if (form.port.trim()) {
+    payload.port = Number(form.port);
+  }
+
+  if (form.domain.trim()) {
+    payload.domain = form.domain.trim();
+  }
+
+  return payload;
 }

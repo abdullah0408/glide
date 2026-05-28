@@ -115,7 +115,7 @@ docker exec <CADDY_CONTAINER_NAME> caddy validate --config <CADDY_CONFIG_PATH>
 docker exec <CADDY_CONTAINER_NAME> caddy reload --config <CADDY_CONFIG_PATH>
 ```
 
-For domain SSL activation checks, the generated config currently responds with `"SSL Active"`. Reverse proxy config support exists in code but is not currently called by the project deployment flow.
+For domain SSL activation checks, the generated config responds with `"SSL Active"`. After a deployment reaches `running`, the worker callback path rewrites the project domain config to reverse proxy through Caddy to the selected runtime host port.
 
 ## 3. Database Model
 
@@ -725,7 +725,6 @@ Docker naming:
 Current limitations:
 
 - Deployment containers are exposed by localhost host ports.
-- Project deployments do not currently call `caddyService.applyReverseProxy()`, so Caddy reverse proxying to deployed apps exists as a helper but is not wired into the deployment flow.
 - Deployments run inside the API process, so API restarts interrupt background orchestration/log streaming.
 - There is no queue, concurrency limit, cancellation endpoint, or cleanup job for old Docker volumes.
 
@@ -787,6 +786,7 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `CADDY_SITES_DIR`                     | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API                    | Directory where generated `.caddy` files are written.                                                                            |
 | `CADDY_CONTAINER_NAME`                | `glide-caddy`                                                    | API                    | Container name used for `docker exec` reloads.                                                                                   |
 | `CADDY_CONFIG_PATH`                   | `/etc/caddy/Caddyfile`                                           | API                    | Caddy config path inside Caddy container.                                                                                        |
+| `CADDY_UPSTREAM_HOST`                 | `host.docker.internal`                                           | API                    | Hostname used inside generated reverse proxy configs to reach published deployment ports.                                         |
 | `DEPLOYMENT_REPOS_DIR`                | `storage/repos`                                                  | API                    | Configured but not central to current Docker volume deployment flow.                                                             |
 | `DEPLOYMENT_DOCKER_NETWORK`           | `glide_default`                                                  | API                    | Configured but not currently used by deployment service.                                                                         |
 | `DEPLOYMENT_NODE_IMAGE`               | `node:22-alpine`                                                 | Worker                 | Docker image used to clone, build, and run apps.                                                                                 |
