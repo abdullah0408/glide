@@ -1854,6 +1854,52 @@ function ProfileCard() {
 }
 
 function PasswordCard() {
+  const { refresh } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSaving) {
+      return;
+    }
+
+    setMessage(null);
+    setError(null);
+
+    if (newPassword !== confirmPassword) {
+      setError("New password and confirmation do not match.");
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      await apiFetch<{ expiresAt: string }>("/auth/password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+        }),
+      });
+
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("Password changed. Other sessions were revoked.");
+      await refresh();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to change password."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   return (
     <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
       <div>
@@ -1863,20 +1909,56 @@ function PasswordCard() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Field label="Current password" type="password" />
-        <Field label="New password" type="password" />
-      </div>
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
 
-      <div className="flex items-center justify-between border-t border-border pt-4">
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-chart-2">
-          <CheckCircle size={12} weight="fill" />
-          Stored as scrypt hash
-        </span>
-        <button className="rounded-md border border-border bg-background px-4 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary">
-          Change password
-        </button>
-      </div>
+      <form className="flex flex-col gap-5" onSubmit={changePassword}>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Field
+            label="Current password"
+            type="password"
+            value={currentPassword}
+            disabled={isSaving}
+            onChange={setCurrentPassword}
+          />
+          <Field
+            label="New password"
+            type="password"
+            value={newPassword}
+            disabled={isSaving}
+            onChange={setNewPassword}
+          />
+          <Field
+            label="Confirm new password"
+            type="password"
+            value={confirmPassword}
+            disabled={isSaving}
+            onChange={setConfirmPassword}
+          />
+        </div>
+
+        <div className="flex items-center justify-between border-t border-border pt-4">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-chart-2">
+            <CheckCircle size={12} weight="fill" />
+            Stored as scrypt hash
+          </span>
+          <button
+            type="submit"
+            disabled={
+              isSaving ||
+              !currentPassword ||
+              !newPassword ||
+              !confirmPassword
+            }
+            className="rounded-md border border-border bg-background px-4 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSaving ? "Changing..." : "Change password"}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }
