@@ -23,6 +23,7 @@ import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import {
   errorMessage,
   formatRelativeTime,
@@ -54,6 +55,7 @@ const emptyForm: ProjectFormState = {
 };
 
 export function ProjectsPage() {
+  const { hasPermission } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +64,18 @@ export function ProjectsPage() {
   const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const canCreateProject = hasPermission("projects:create");
+  const canDeployProject = hasPermission("projects:deploy");
+  const canDeleteProject = hasPermission("projects:delete");
+
   const loadProjects = useCallback(async () => {
+    if (!hasPermission("projects:view")) {
+      setProjects([]);
+      setError("You do not have permission to view projects.");
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const nextProjects = await apiFetch<Project[]>("/projects");
       setProjects(nextProjects);
@@ -72,7 +85,7 @@ export function ProjectsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hasPermission]);
 
   useEffect(() => {
     void loadProjects();
@@ -140,14 +153,16 @@ export function ProjectsPage() {
         title="Projects"
         description="Every Git repository Glide is building, running, and routing on this machine."
         action={
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
-          >
-            <Plus size={14} weight="bold" />
-            New Project
-          </button>
+          canCreateProject ? (
+            <button
+              type="button"
+              onClick={() => setShowCreate(true)}
+              className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
+            >
+              <Plus size={14} weight="bold" />
+              New Project
+            </button>
+          ) : null
         }
       />
 
@@ -178,6 +193,7 @@ export function ProjectsPage() {
         <LoadingState label="Loading projects" />
       ) : filteredProjects.length === 0 ? (
         <EmptyProjects
+          canCreate={canCreateProject}
           hasProjects={projects.length > 0}
           search={search}
           onCreate={() => setShowCreate(true)}
@@ -189,6 +205,8 @@ export function ProjectsPage() {
               key={project.id}
               project={project}
               isBusy={busyProjectId === project.id}
+              canDelete={canDeleteProject}
+              canDeploy={canDeployProject}
               onDelete={() => void deleteProject(project)}
               onDeploy={() => void deployProject(project)}
             />
@@ -196,7 +214,7 @@ export function ProjectsPage() {
         </section>
       )}
 
-      {showCreate ? (
+      {showCreate && canCreateProject ? (
         <CreateProjectDialog
           onClose={() => {
             setShowCreate(false);
@@ -214,11 +232,15 @@ export function ProjectsPage() {
 function ProjectCard({
   project,
   isBusy,
+  canDelete,
+  canDeploy,
   onDelete,
   onDeploy,
 }: {
   project: Project;
   isBusy: boolean;
+  canDelete: boolean;
+  canDeploy: boolean;
   onDelete: () => void;
   onDeploy: () => void;
 }) {
@@ -285,28 +307,32 @@ function ProjectCard({
       <div className="mt-auto flex items-center justify-between border-t border-border pt-3">
         <DeploymentStatusBadge status={status} />
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onDeploy}
-            disabled={isBusy}
-            className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label={`Deploy ${project.name}`}
-          >
-            {isBusy ? (
-              <CircleNotch size={14} className="animate-spin" />
-            ) : (
-              <Play size={14} weight="fill" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            disabled={isBusy}
-            className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label={`Delete ${project.name}`}
-          >
-            <Trash size={14} />
-          </button>
+          {canDeploy ? (
+            <button
+              type="button"
+              onClick={onDeploy}
+              disabled={isBusy}
+              className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={`Deploy ${project.name}`}
+            >
+              {isBusy ? (
+                <CircleNotch size={14} className="animate-spin" />
+              ) : (
+                <Play size={14} weight="fill" />
+              )}
+            </button>
+          ) : null}
+          {canDelete ? (
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={isBusy}
+              className="inline-flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={`Delete ${project.name}`}
+            >
+              <Trash size={14} />
+            </button>
+          ) : null}
         </div>
       </div>
     </article>
@@ -616,10 +642,12 @@ function DetectionSummary({
 }
 
 function EmptyProjects({
+  canCreate,
   hasProjects,
   search,
   onCreate,
 }: {
+  canCreate: boolean;
   hasProjects: boolean;
   search: string;
   onCreate: () => void;
@@ -639,7 +667,7 @@ function EmptyProjects({
             : "Create a project from a GitHub repository and Glide will start the first deployment."}
         </p>
       </div>
-      {!hasProjects ? (
+      {!hasProjects && canCreate ? (
         <button
           type="button"
           onClick={onCreate}

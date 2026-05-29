@@ -1,3 +1,4 @@
+import { type Permission, type UserRole } from "@glide/shared";
 import {
   createContext,
   useCallback,
@@ -15,7 +16,8 @@ export type AuthUser = {
   name: string;
   email: string;
   avatar: string | null;
-  role: string;
+  role: UserRole;
+  permissions: Permission[];
   createdAt: string;
   updatedAt: string;
 };
@@ -32,6 +34,7 @@ type AuthContextValue = {
   authError: string | null;
   login: (input: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
+  hasPermission: (permission: Permission) => boolean;
   setupRoot: (input: {
     name: string;
     email: string;
@@ -107,6 +110,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const hasPermission = useCallback<AuthContextValue["hasPermission"]>(
+    (permission) =>
+      user?.role === "super_admin" ||
+      Boolean(user?.permissions.includes(permission)),
+    [user],
+  );
+
   const setupRoot = useCallback<AuthContextValue["setupRoot"]>(
     async (input) => {
       await apiFetch<AuthUser>("/auth/setup", {
@@ -127,10 +137,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authError,
       login,
       logout,
+      hasPermission,
       setupRoot,
       refresh,
     }),
-    [user, needsSetup, isLoading, authError, login, logout, setupRoot, refresh],
+    [
+      user,
+      needsSetup,
+      isLoading,
+      authError,
+      login,
+      logout,
+      hasPermission,
+      setupRoot,
+      refresh,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

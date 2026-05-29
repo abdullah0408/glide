@@ -104,7 +104,8 @@ export const authService = {
         name: input.name,
         email: input.email,
         passwordHash,
-        role: "admin",
+        role: "super_admin",
+        permissions: [],
       });
     } catch (error) {
       if (isUniqueViolation(error)) {

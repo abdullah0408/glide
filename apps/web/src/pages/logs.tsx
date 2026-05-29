@@ -7,6 +7,7 @@ import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
 import { FormAlert } from "@/components/ui/form-alert";
 import { PageHeading } from "@/components/ui/page-heading";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import {
   errorMessage,
@@ -37,12 +38,20 @@ const LEVEL_TONE: Record<LogLevel, string> = {
 };
 
 export function LogsPage() {
+  const { hasPermission } = useAuth();
   const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("all");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const loadLogs = useCallback(async () => {
+    if (!hasPermission("logs:view")) {
+      setDeployments([]);
+      setError("You do not have permission to view logs.");
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const projects = await apiFetch<Project[]>("/projects");
       const nextDeployments = await fetchDeploymentsForProjects(projects);
@@ -54,7 +63,7 @@ export function LogsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hasPermission]);
 
   useEffect(() => {
     void loadLogs();

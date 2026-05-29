@@ -23,6 +23,7 @@ import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import {
   deploymentUrl,
   errorMessage,
@@ -56,6 +57,7 @@ type ProjectAnalyticsEntry = {
 };
 
 export function ProjectDetailPage() {
+  const { hasPermission } = useAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
@@ -69,6 +71,10 @@ export function ProjectDetailPage() {
   const [isDeploying, setIsDeploying] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
+  const canDeployProject = hasPermission("projects:deploy");
+  const canEditProject = hasPermission("projects:edit");
+  const canDeleteProject = hasPermission("projects:delete");
+  const canViewLogs = hasPermission("logs:view");
 
   const loadData = useCallback(async () => {
     if (!id) {
@@ -78,7 +84,9 @@ export function ProjectDetailPage() {
     try {
       const [nextProject, nextDeployments] = await Promise.all([
         apiFetch<Project>(`/projects/${id}`),
-        apiFetch<Deployment[]>(`/projects/${id}/deployments`),
+        canViewLogs
+          ? apiFetch<Deployment[]>(`/projects/${id}/deployments`)
+          : Promise.resolve([]),
       ]);
 
       setProject(nextProject);
@@ -97,10 +105,15 @@ export function ProjectDetailPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [id]);
+  }, [canViewLogs, id]);
 
   const loadAnalytics = useCallback(async () => {
     if (!id) {
+      return;
+    }
+
+    if (!canViewLogs) {
+      setAnalytics([]);
       return;
     }
 
@@ -112,7 +125,7 @@ export function ProjectDetailPage() {
     } catch {
       setAnalytics([]);
     }
-  }, [id]);
+  }, [canViewLogs, id]);
 
   useEffect(() => {
     if (!id) {
@@ -141,7 +154,7 @@ export function ProjectDetailPage() {
   );
 
   async function deployProject() {
-    if (!id || isDeploying) {
+    if (!id || isDeploying || !canDeployProject) {
       return;
     }
 
@@ -162,7 +175,7 @@ export function ProjectDetailPage() {
   }
 
   async function deleteProject() {
-    if (!id || !project) {
+    if (!id || !project || !canDeleteProject) {
       return;
     }
 
@@ -217,41 +230,47 @@ export function ProjectDetailPage() {
         description={project.repositoryUrl}
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void deployProject()}
-              disabled={isDeploying || isDeleting}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isDeploying ? (
-                <CircleNotch size={13} className="animate-spin" />
-              ) : (
-                <Play size={13} weight="fill" />
-              )}
-              Deploy
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowEdit(true)}
-              disabled={isDeleting}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <PencilSimple size={13} />
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => void deleteProject()}
-              disabled={isDeleting}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-destructive/40 bg-background px-4 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isDeleting ? (
-                <CircleNotch size={13} className="animate-spin" />
-              ) : (
-                <Trash size={13} />
-              )}
-              Delete
-            </button>
+            {canDeployProject ? (
+              <button
+                type="button"
+                onClick={() => void deployProject()}
+                disabled={isDeploying || isDeleting}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isDeploying ? (
+                  <CircleNotch size={13} className="animate-spin" />
+                ) : (
+                  <Play size={13} weight="fill" />
+                )}
+                Deploy
+              </button>
+            ) : null}
+            {canEditProject ? (
+              <button
+                type="button"
+                onClick={() => setShowEdit(true)}
+                disabled={isDeleting}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <PencilSimple size={13} />
+                Edit
+              </button>
+            ) : null}
+            {canDeleteProject ? (
+              <button
+                type="button"
+                onClick={() => void deleteProject()}
+                disabled={isDeleting}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-destructive/40 bg-background px-4 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isDeleting ? (
+                  <CircleNotch size={13} className="animate-spin" />
+                ) : (
+                  <Trash size={13} />
+                )}
+                Delete
+              </button>
+            ) : null}
           </div>
         }
       />
@@ -261,13 +280,17 @@ export function ProjectDetailPage() {
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
         <div className="flex flex-col gap-4">
           <ProjectSettings project={project} />
-          <DeploymentHistory
-            activeDeploymentId={activeDeploymentId}
-            deployments={deployments}
-            onSelect={setActiveDeploymentId}
-          />
-          <ProjectAnalytics entries={analytics} />
-          <DeploymentLogs deployment={activeDeployment} />
+          {canViewLogs ? (
+            <>
+              <DeploymentHistory
+                activeDeploymentId={activeDeploymentId}
+                deployments={deployments}
+                onSelect={setActiveDeploymentId}
+              />
+              <ProjectAnalytics entries={analytics} />
+              <DeploymentLogs deployment={activeDeployment} />
+            </>
+          ) : null}
         </div>
 
         <aside className="flex flex-col gap-4">
@@ -280,7 +303,7 @@ export function ProjectDetailPage() {
         </aside>
       </section>
 
-      {showEdit ? (
+      {showEdit && canEditProject ? (
         <EditProjectDialog
           project={project}
           onClose={() => setShowEdit(false)}

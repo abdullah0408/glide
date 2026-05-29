@@ -1,4 +1,12 @@
 import { randomBytes } from "node:crypto";
+import {
+  isPermission,
+  isUserRole,
+  PERMISSIONS,
+  USER_ASSIGNABLE_PERMISSIONS,
+  type Permission,
+  type UserRole,
+} from "@glide/shared";
 import { query } from "../../database/query.js";
 import type { User } from "../user/user.types.js";
 import type {
@@ -15,6 +23,7 @@ type SessionRow = {
   email: string;
   avatar: string | null;
   role: string;
+  permissions: string[] | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -37,13 +46,40 @@ function createSessionId(): string {
   return `session_${Date.now().toString(36)}${randomBytes(8).toString("hex")}`;
 }
 
+function normalizeRole(role: string): UserRole {
+  if (role === "admin") {
+    return "super_admin";
+  }
+
+  return isUserRole(role) ? role : "user";
+}
+
+function normalizePermissions(
+  role: UserRole,
+  permissions: string[] | null,
+): Permission[] {
+  if (role === "super_admin") {
+    return [...PERMISSIONS];
+  }
+
+  const allowed =
+    role === "user" ? new Set<string>(USER_ASSIGNABLE_PERMISSIONS) : null;
+
+  return (permissions ?? []).filter(
+    (permission): permission is Permission =>
+      isPermission(permission) && (!allowed || allowed.has(permission)),
+  );
+}
+
 function toAuthSession(row: SessionRow): AuthSession {
+  const role = normalizeRole(row.role);
   const user: User = {
     id: row.userId,
     name: row.name,
     email: row.email,
     avatar: row.avatar,
-    role: row.role,
+    role,
+    permissions: normalizePermissions(role, row.permissions),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -109,12 +145,27 @@ export const authRepository = {
           u.avatar,
           u.role,
           u."createdAt",
-          u."updatedAt"
+          u."updatedAt",
+          COALESCE(
+            array_remove(array_agg(up.permission ORDER BY up.permission), NULL),
+            ARRAY[]::text[]
+          ) AS permissions
         FROM "Session" s
         INNER JOIN "User" u ON u.id = s."userId"
+        LEFT JOIN "UserPermission" up ON up."userId" = u.id
         WHERE s."tokenHash" = $1
           AND s."revokedAt" IS NULL
           AND s."expiresAt" > NOW()
+        GROUP BY
+          s.id,
+          s."expiresAt",
+          u.id,
+          u.name,
+          u.email,
+          u.avatar,
+          u.role,
+          u."createdAt",
+          u."updatedAt"
         LIMIT 1
       `,
       [tokenHash],

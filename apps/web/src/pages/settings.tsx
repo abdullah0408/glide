@@ -10,9 +10,16 @@ import {
   ShieldCheck,
   Trash,
   User,
+  UsersThree,
   WarningCircle,
   type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
+import {
+  PERMISSIONS,
+  USER_ASSIGNABLE_PERMISSIONS,
+  type Permission,
+  type UserRole,
+} from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { PageHeading } from "@/components/ui/page-heading";
@@ -20,7 +27,12 @@ import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
-type SettingsSection = "profile" | "password" | "sessions" | "dashboard-domain";
+type SettingsSection =
+  | "permissions"
+  | "users"
+  | "password"
+  | "sessions"
+  | "dashboard-domain";
 
 type DashboardDomainSettings = {
   dashboardDomain: string | null;
@@ -52,20 +64,50 @@ const settingsTabs: Array<{
   id: SettingsSection;
   icon: PhosphorIcon;
   label: string;
+  requires?: Permission | "super_admin";
 }> = [
-  { id: "profile", icon: User, label: "Profile" },
+  { id: "permissions", icon: User, label: "My Permissions" },
+  { id: "users", icon: UsersThree, label: "Users" },
   { id: "password", icon: Key, label: "Password" },
   { id: "sessions", icon: ShieldCheck, label: "Sessions" },
   {
     id: "dashboard-domain",
     icon: GlobeHemisphereWest,
     label: "Dashboard Domain",
+    requires: "super_admin",
   },
 ];
 
 export function SettingsPage() {
+  const { hasPermission, user } = useAuth();
   const [activeSection, setActiveSection] =
-    useState<SettingsSection>("dashboard-domain");
+    useState<SettingsSection>("permissions");
+  const visibleTabs = settingsTabs.filter((tab) => {
+    if (tab.id === "users") {
+      return (
+        hasPermission("users:view") ||
+        hasPermission("sub_admins:view") ||
+        hasPermission("users:create") ||
+        hasPermission("sub_admins:create") ||
+        hasPermission("users:edit") ||
+        hasPermission("sub_admins:edit") ||
+        hasPermission("users:delete") ||
+        hasPermission("sub_admins:delete") ||
+        hasPermission("users:permissions:edit") ||
+        hasPermission("sub_admins:permissions:edit")
+      );
+    }
+
+    if (!tab.requires) {
+      return true;
+    }
+
+    if (tab.requires === "super_admin") {
+      return user?.role === "super_admin";
+    }
+
+    return hasPermission(tab.requires);
+  });
 
   return (
     <>
@@ -77,7 +119,7 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <nav className="flex flex-col gap-1 rounded-md border border-border bg-background p-2">
-          {settingsTabs.map((tab) => (
+          {visibleTabs.map((tab) => (
             <SettingsTab
               key={tab.id}
               icon={tab.icon}
@@ -89,7 +131,8 @@ export function SettingsPage() {
         </nav>
 
         <div className="flex flex-col gap-6 lg:col-span-2">
-          {activeSection === "profile" ? <ProfileCard /> : null}
+          {activeSection === "permissions" ? <PermissionsCard /> : null}
+          {activeSection === "users" ? <UsersCard /> : null}
           {activeSection === "password" ? <PasswordCard /> : null}
           {activeSection === "sessions" ? <SessionsCard /> : null}
           {activeSection === "dashboard-domain" ? (
@@ -127,6 +170,532 @@ function SettingsTab({
       {label}
     </button>
   );
+}
+
+type ManagedUser = {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+  role: UserRole;
+  permissions: Permission[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+type UserFormState = {
+  id: string | null;
+  name: string;
+  email: string;
+  password: string;
+  role: Exclude<UserRole, "super_admin">;
+  permissions: Permission[];
+};
+
+const emptyUserForm: UserFormState = {
+  id: null,
+  name: "",
+  email: "",
+  password: "",
+  role: "user",
+  permissions: [],
+};
+
+function UsersCard() {
+  const { hasPermission, user: currentUser } = useAuth();
+  const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [form, setForm] = useState<UserFormState>(emptyUserForm);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const isEditing = Boolean(form.id);
+  const canCreateSubAdmin = hasPermission("sub_admins:create");
+  const canCreateUser = hasPermission("users:create");
+  const creatableRoleOptions = [
+    ...(canCreateUser ? (["user"] as const) : []),
+    ...(canCreateSubAdmin ? (["sub_admin"] as const) : []),
+  ];
+  const roleOptions =
+    isEditing && !creatableRoleOptions.includes(form.role)
+      ? ([form.role, ...creatableRoleOptions] as Array<
+          Exclude<UserRole, "super_admin">
+        >)
+      : creatableRoleOptions;
+  const permissionOptions =
+    form.role === "user" ? USER_ASSIGNABLE_PERMISSIONS : PERMISSIONS;
+  const canEditFormIdentity =
+    !isEditing ||
+    hasPermission(form.role === "sub_admin" ? "sub_admins:edit" : "users:edit");
+  const canEditFormPermissions = hasPermission(
+    form.role === "sub_admin"
+      ? "sub_admins:permissions:edit"
+      : "users:permissions:edit",
+  );
+
+  useEffect(() => {
+    if (roleOptions.length > 0 && !roleOptions.includes(form.role)) {
+      setForm((current) => ({
+        ...current,
+        role: roleOptions[0] ?? "user",
+        permissions: [],
+      }));
+    }
+  }, [canCreateSubAdmin, canCreateUser, form.role, roleOptions]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadUsers() {
+      try {
+        const nextUsers = await apiFetch<ManagedUser[]>("/users");
+
+        if (cancelled) {
+          return;
+        }
+
+        setUsers(nextUsers);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to load users."));
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadUsers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function resetForm() {
+    setForm({
+      ...emptyUserForm,
+      role: roleOptions[0] ?? "user",
+    });
+  }
+
+  function startEdit(user: ManagedUser) {
+    if (!canEditUser(user)) {
+      return;
+    }
+
+    setForm({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      password: "",
+      role: user.role === "sub_admin" ? "sub_admin" : "user",
+      permissions: user.permissions,
+    });
+    setMessage(null);
+    setError(null);
+  }
+
+  function updateRole(role: Exclude<UserRole, "super_admin">) {
+    const allowedPermissions =
+      role === "user" ? new Set<string>(USER_ASSIGNABLE_PERMISSIONS) : null;
+
+    setForm((current) => ({
+      ...current,
+      role,
+      permissions: allowedPermissions
+        ? current.permissions.filter((permission) =>
+            allowedPermissions.has(permission),
+          )
+        : current.permissions,
+    }));
+  }
+
+  function togglePermission(permission: Permission) {
+    if (!canEditFormPermissions) {
+      return;
+    }
+
+    setForm((current) => ({
+      ...current,
+      permissions: current.permissions.includes(permission)
+        ? current.permissions.filter((item) => item !== permission)
+        : [...current.permissions, permission],
+    }));
+  }
+
+  function canEditUser(user: ManagedUser): boolean {
+    if (user.role === "super_admin" || user.id === currentUser?.id) {
+      return false;
+    }
+
+    return (
+      hasPermission(
+        user.role === "sub_admin" ? "sub_admins:edit" : "users:edit",
+      ) ||
+      hasPermission(
+        user.role === "sub_admin"
+          ? "sub_admins:permissions:edit"
+          : "users:permissions:edit",
+      )
+    );
+  }
+
+  function canDeleteUser(user: ManagedUser): boolean {
+    if (user.role === "super_admin" || user.id === currentUser?.id) {
+      return false;
+    }
+
+    return hasPermission(
+      user.role === "sub_admin" ? "sub_admins:delete" : "users:delete",
+    );
+  }
+
+  async function loadAfterMutation() {
+    const nextUsers = await apiFetch<ManagedUser[]>("/users");
+    setUsers(nextUsers);
+  }
+
+  async function saveUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSaving) {
+      return;
+    }
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const payload: Record<string, unknown> = {};
+
+      if (!isEditing || canEditFormIdentity) {
+        payload.name = form.name.trim();
+        payload.email = form.email.trim();
+        payload.role = form.role;
+      }
+
+      if (!isEditing || canEditFormPermissions) {
+        payload.permissions = form.permissions;
+      }
+
+      if (!isEditing) {
+        payload.password = form.password;
+      }
+
+      await apiFetch<ManagedUser>(isEditing ? `/users/${form.id}` : "/users", {
+        method: isEditing ? "PATCH" : "POST",
+        body: JSON.stringify(payload),
+      });
+
+      await loadAfterMutation();
+      resetForm();
+      setMessage(isEditing ? "User updated." : "User created.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to save user."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function deleteUser(user: ManagedUser) {
+    if (!canDeleteUser(user)) {
+      return;
+    }
+
+    if (!window.confirm(`Delete ${user.name}?`)) {
+      return;
+    }
+
+    setDeletingId(user.id);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiFetch<ManagedUser>(`/users/${user.id}`, { method: "DELETE" });
+      await loadAfterMutation();
+      if (form.id === user.id) {
+        resetForm();
+      }
+      setMessage("User deleted.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete user."));
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">Users</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Create users directly with a password and assign role permissions.
+        </p>
+      </div>
+
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
+
+      {roleOptions.length > 0 ? (
+        <form
+          onSubmit={saveUser}
+          className="flex flex-col gap-4 rounded-md border border-border bg-secondary/20 p-4"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.15em] text-muted-foreground">
+              {isEditing ? "Edit user" : "Create user"}
+            </h3>
+            {isEditing ? (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                New user
+              </button>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field
+              label="Name"
+              value={form.name}
+              disabled={!canEditFormIdentity}
+              onChange={(value) =>
+                setForm((current) => ({ ...current, name: value }))
+              }
+            />
+            <Field
+              label="Email"
+              type="email"
+              value={form.email}
+              disabled={!canEditFormIdentity}
+              onChange={(value) =>
+                setForm((current) => ({ ...current, email: value }))
+              }
+            />
+            {!isEditing ? (
+              <Field
+                label="Password"
+                type="password"
+                value={form.password}
+                onChange={(value) =>
+                  setForm((current) => ({ ...current, password: value }))
+                }
+              />
+            ) : null}
+            <label className="flex flex-col gap-1.5">
+              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+                Role
+              </span>
+              <select
+                value={form.role}
+                onChange={(event) =>
+                  updateRole(
+                    event.target.value as Exclude<UserRole, "super_admin">,
+                  )
+                }
+                disabled={!canEditFormIdentity}
+                className="rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+              >
+                {roleOptions.map((role) => (
+                  <option key={role} value={role}>
+                    {roleLabel(role)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <PermissionChecklist
+            disabled={!canEditFormPermissions}
+            permissions={permissionOptions}
+            selected={form.permissions}
+            onToggle={togglePermission}
+          />
+
+          <div className="flex justify-end border-t border-border pt-4">
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSaving ? "Saving..." : isEditing ? "Save user" : "Create user"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      <div className="overflow-hidden rounded-md border border-border">
+        {isLoading ? (
+          <div className="px-4 py-3 text-sm text-muted-foreground">
+            Loading users...
+          </div>
+        ) : users.length === 0 ? (
+          <div className="px-4 py-3 text-sm text-muted-foreground">
+            No users visible to your account.
+          </div>
+        ) : (
+          users.map((user, index) => (
+            <div
+              key={user.id}
+              className={cn(
+                "flex flex-col gap-3 border-border p-4 md:flex-row md:items-center md:justify-between",
+                index > 0 ? "border-t" : "",
+              )}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-foreground">
+                    {user.name}
+                  </span>
+                  <RoleBadge role={user.role} />
+                  {user.id === currentUser?.id ? (
+                    <span className="rounded-md border border-chart-2/30 bg-chart-2/10 px-2 py-0.5 text-[11px] font-medium text-chart-2">
+                      You
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                  {user.email}
+                </p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {user.role === "super_admin"
+                    ? "All permissions"
+                    : `${user.permissions.length} permissions`}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {canEditUser(user) ? (
+                  <button
+                    type="button"
+                    onClick={() => startEdit(user)}
+                    className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    Edit
+                  </button>
+                ) : null}
+                {canDeleteUser(user) ? (
+                  <button
+                    type="button"
+                    onClick={() => void deleteUser(user)}
+                    disabled={deletingId === user.id}
+                    className="rounded-md border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {deletingId === user.id ? "Deleting..." : "Delete"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function PermissionsCard() {
+  const { user } = useAuth();
+  const permissions =
+    user?.role === "super_admin" ? PERMISSIONS : (user?.permissions ?? []);
+
+  return (
+    <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">
+          My Permissions
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Your account can view these permissions, but only authorized admins can
+          change them.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <RoleBadge role={user?.role ?? "user"} />
+        {user?.role === "super_admin" ? (
+          <span className="rounded-md border border-chart-2/30 bg-chart-2/10 px-2 py-0.5 text-[11px] font-medium text-chart-2">
+            All access
+          </span>
+        ) : null}
+      </div>
+
+      <PermissionChecklist
+        disabled
+        permissions={PERMISSIONS}
+        selected={[...permissions]}
+      />
+    </section>
+  );
+}
+
+function PermissionChecklist({
+  disabled,
+  permissions,
+  selected,
+  onToggle,
+}: {
+  disabled: boolean;
+  permissions: readonly Permission[];
+  selected: readonly Permission[];
+  onToggle?: (permission: Permission) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {permissions.map((permission) => {
+        const checked = selected.includes(permission);
+        return (
+          <label
+            key={permission}
+            className={cn(
+              "flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs",
+              checked
+                ? "bg-secondary text-foreground"
+                : "bg-background text-muted-foreground",
+              disabled ? "cursor-default opacity-80" : "cursor-pointer",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={disabled}
+              onChange={() => onToggle?.(permission)}
+            />
+            <span className="font-mono">{permission}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function RoleBadge({ role }: { role: UserRole }) {
+  return (
+    <span className="rounded-md border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+      {roleLabel(role)}
+    </span>
+  );
+}
+
+function roleLabel(role: UserRole): string {
+  switch (role) {
+    case "super_admin":
+      return "Super Admin";
+    case "sub_admin":
+      return "Sub Admin";
+    case "user":
+      return "User";
+  }
 }
 
 function DashboardDomainCard() {

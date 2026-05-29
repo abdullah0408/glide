@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 
 export function TopBar() {
   const navigate = useNavigate();
+  const { hasPermission } = useAuth();
+  const canCreateProject = hasPermission("projects:create");
 
   return (
     <header className="fixed left-60 right-0 top-0 z-40 flex h-16 items-center justify-between border-b border-border bg-background/80 px-6 backdrop-blur">
@@ -42,14 +44,16 @@ export function TopBar() {
           >
             Install
           </button>
-          <button
-            type="button"
-            onClick={() => navigate("/projects?new=1")}
-            className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
-          >
-            <Plus size={14} weight="bold" />
-            New Project
-          </button>
+          {canCreateProject ? (
+            <button
+              type="button"
+              onClick={() => navigate("/projects?new=1")}
+              className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
+            >
+              <Plus size={14} weight="bold" />
+              New Project
+            </button>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2 border-l border-border pl-4">

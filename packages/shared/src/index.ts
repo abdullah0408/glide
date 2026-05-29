@@ -109,6 +109,13 @@ export type FrameworkDetectionResult = {
 
 export { createLogger } from "./logger.js";
 export { DOMAIN_STATUSES, SSL_STATUSES } from "./domain.js";
+export {
+  isPermission,
+  isUserRole,
+  PERMISSIONS,
+  USER_ASSIGNABLE_PERMISSIONS,
+  USER_ROLES,
+} from "./permissions.js";
 export type {
   Domain,
   DomainDnsInstructions,
@@ -118,3 +125,8 @@ export type {
   SslStatus,
 } from "./domain.js";
 export type { LogContext, Logger, LoggerOptions, LogLevel } from "./logger.js";
+export type {
+  Permission,
+  UserAssignablePermission,
+  UserRole,
+} from "./permissions.js";

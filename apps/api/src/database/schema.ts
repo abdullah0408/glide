@@ -62,9 +62,36 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    UPDATE "User"
+    SET role = 'super_admin'
+    WHERE role = 'admin';
+  `);
+
+  await query(`
     CREATE UNIQUE INDEX IF NOT EXISTS "User_admin_once_idx"
     ON "User" ((role))
     WHERE role = 'admin';
+  `);
+
+  await query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "User_super_admin_once_idx"
+    ON "User" ((role))
+    WHERE role = 'super_admin';
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "UserPermission" (
+      id text PRIMARY KEY,
+      "userId" text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+      permission text NOT NULL,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      UNIQUE ("userId", permission)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "UserPermission_userId_idx"
+    ON "UserPermission"("userId");
   `);
 
   await query(`

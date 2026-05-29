@@ -14,6 +14,7 @@ import { FormAlert } from "@/components/ui/form-alert";
 import { PageHeading } from "@/components/ui/page-heading";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import {
   deploymentUrl,
   errorMessage,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/project-helpers";
 
 export function DeploymentsPage() {
+  const { hasPermission } = useAuth();
   const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -34,6 +36,13 @@ export function DeploymentsPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   const loadDeployments = useCallback(async () => {
+    if (!hasPermission("logs:view")) {
+      setDeployments([]);
+      setError("You do not have permission to view deployment logs.");
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const projects = await apiFetch<Project[]>("/projects");
       const nextDeployments = await fetchDeploymentsForProjects(projects);
@@ -52,7 +61,7 @@ export function DeploymentsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hasPermission]);
 
   useEffect(() => {
     void loadDeployments();

@@ -58,7 +58,7 @@ function validateEmail(email: string): string | null {
   return null;
 }
 
-function passwordStrengthError(
+export function passwordStrengthError(
   password: string,
   context: { email?: string; name?: string } = {},
 ): string | null {

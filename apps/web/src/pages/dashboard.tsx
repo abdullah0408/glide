@@ -1,4 +1,4 @@
-import type { Domain, Project } from "@glide/shared";
+import type { Domain, Permission, Project } from "@glide/shared";
 import {
   ArrowUpRight,
   CaretRight,
@@ -26,6 +26,7 @@ import { MetricCard } from "@/components/ui/metric-card";
 import { PageHeading } from "@/components/ui/page-heading";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import {
   activeDeploymentCount,
@@ -53,15 +54,31 @@ type RecentIssue = {
   time: string;
 };
 
-const quickActions: { label: string; icon: PhosphorIcon; to: string }[] = [
-  { label: "Create new project", icon: PlusCircle, to: "/projects" },
+const quickActions: {
+  label: string;
+  icon: PhosphorIcon;
+  to: string;
+  permission?: Permission;
+}[] = [
+  {
+    label: "Create new project",
+    icon: PlusCircle,
+    to: "/projects",
+    permission: "projects:create",
+  },
   { label: "Install marketplace", icon: Storefront, to: "/marketplace" },
-  { label: "Add domain", icon: Globe, to: "/domains" },
-  { label: "View logs", icon: Terminal, to: "/logs" },
+  {
+    label: "Add domain",
+    icon: Globe,
+    to: "/domains",
+    permission: "domains:create",
+  },
+  { label: "View logs", icon: Terminal, to: "/logs", permission: "logs:view" },
   { label: "System health", icon: Pulse, to: "/dashboard" },
 ];
 
 export function DashboardPage() {
+  const { hasPermission } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
@@ -71,13 +88,20 @@ export function DashboardPage() {
 
   const loadData = useCallback(async () => {
     try {
+      const canViewProjects = hasPermission("projects:view");
+      const canViewDomains = hasPermission("domains:view");
+      const canViewLogs = hasPermission("logs:view");
       const [nextProjects, nextDomains, nextHealth] = await Promise.all([
-        apiFetch<Project[]>("/projects"),
-        apiFetch<Domain[]>("/domains"),
+        canViewProjects
+          ? apiFetch<Project[]>("/projects")
+          : Promise.resolve([]),
+        canViewDomains ? apiFetch<Domain[]>("/domains") : Promise.resolve([]),
         apiFetch<Health>("/health").catch(() => null),
       ]);
 
-      const nextDeployments = await fetchDeploymentsForProjects(nextProjects);
+      const nextDeployments = canViewLogs
+        ? await fetchDeploymentsForProjects(nextProjects)
+        : [];
 
       setProjects(nextProjects);
       setDomains(nextDomains);
@@ -89,11 +113,14 @@ export function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hasPermission]);
 
   useEffect(() => {
     void loadData();
-    const intervalId = window.setInterval(() => void loadData(), POLL_INTERVAL_MS);
+    const intervalId = window.setInterval(
+      () => void loadData(),
+      POLL_INTERVAL_MS,
+    );
     return () => window.clearInterval(intervalId);
   }, [loadData]);
 
@@ -131,16 +158,18 @@ export function DashboardPage() {
       ) : null}
 
       <section className="flex flex-wrap items-center gap-3">
-        {quickActions.map(({ label, icon: Icon, to }) => (
-          <Link
-            key={label}
-            to={to}
-            className="flex items-center gap-2 rounded-md border border-border bg-background px-4 py-2 text-xs text-foreground transition-colors hover:bg-secondary"
-          >
-            <Icon size={14} className="text-muted-foreground" />
-            {label}
-          </Link>
-        ))}
+        {quickActions
+          .filter((item) => !item.permission || hasPermission(item.permission))
+          .map(({ label, icon: Icon, to }) => (
+            <Link
+              key={label}
+              to={to}
+              className="flex items-center gap-2 rounded-md border border-border bg-background px-4 py-2 text-xs text-foreground transition-colors hover:bg-secondary"
+            >
+              <Icon size={14} className="text-muted-foreground" />
+              {label}
+            </Link>
+          ))}
       </section>
 
       <section className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">

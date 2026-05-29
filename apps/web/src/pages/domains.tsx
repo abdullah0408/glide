@@ -26,6 +26,7 @@ import {
 import { DomainStatusPill } from "@/components/ui/domain-status-pill";
 import { PageHeading } from "@/components/ui/page-heading";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
 type DomainDialogState = { mode: "create" } | { mode: "edit"; domain: Domain };
@@ -39,6 +40,7 @@ type DnsState = {
 const POLL_INTERVAL_MS = 5000;
 
 export function DomainsPage() {
+  const { hasPermission } = useAuth();
   const [domains, setDomains] = useState<Domain[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
@@ -53,9 +55,22 @@ export function DomainsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const canCreateDomain = hasPermission("domains:create");
+  const canEditDomain = hasPermission("domains:edit");
+  const canDeleteDomain = hasPermission("domains:delete");
+  const canRetryDomain = hasPermission("domains:retry");
 
   const loadData = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!hasPermission("domains:view")) {
+        setDomains([]);
+        setProjects([]);
+        setError("You do not have permission to view domains.");
+        setIsLoading(false);
+        setIsRefreshing(false);
+        return;
+      }
+
       if (silent) {
         setIsRefreshing(true);
       } else {
@@ -65,7 +80,9 @@ export function DomainsPage() {
       try {
         const [nextDomains, nextProjects] = await Promise.all([
           apiFetch<Domain[]>("/domains"),
-          apiFetch<Project[]>("/projects"),
+          hasPermission("projects:view")
+            ? apiFetch<Project[]>("/projects")
+            : Promise.resolve([]),
         ]);
 
         setDomains(nextDomains);
@@ -85,7 +102,7 @@ export function DomainsPage() {
         setIsRefreshing(false);
       }
     },
-    [],
+    [hasPermission],
   );
 
   const loadDnsInstructions = useCallback(
@@ -232,14 +249,16 @@ export function DomainsPage() {
         title="Domains"
         description="Add hostnames, connect them to projects, and verify DNS records from one place."
         action={
-          <button
-            type="button"
-            onClick={() => setDialog({ mode: "create" })}
-            className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
-          >
-            <Plus size={14} weight="bold" />
-            Add Domain
-          </button>
+          canCreateDomain ? (
+            <button
+              type="button"
+              onClick={() => setDialog({ mode: "create" })}
+              className="flex items-center gap-1 rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95"
+            >
+              <Plus size={14} weight="bold" />
+              Add Domain
+            </button>
+          ) : null
         }
       />
 
@@ -264,6 +283,7 @@ export function DomainsPage() {
 
       <section className="grid min-h-[520px] grid-cols-1 gap-5 xl:grid-cols-[380px_1fr]">
         <DomainList
+          canCreate={canCreateDomain}
           domains={domains}
           isLoading={isLoading}
           selectedDomainId={selectedDomainId}
@@ -277,6 +297,9 @@ export function DomainsPage() {
         {selectedDomain ? (
           <DomainDetail
             activeTab={activeTab}
+            canDelete={canDeleteDomain}
+            canEdit={canEditDomain}
+            canRetry={canRetryDomain}
             copiedValue={copiedValue}
             dnsState={dnsByDomainId[selectedDomain.id]}
             domain={selectedDomain}
@@ -291,11 +314,14 @@ export function DomainsPage() {
             onTabChange={setActiveTab}
           />
         ) : (
-          <EmptyDetail onAdd={() => setDialog({ mode: "create" })} />
+          <EmptyDetail
+            canCreate={canCreateDomain}
+            onAdd={() => setDialog({ mode: "create" })}
+          />
         )}
       </section>
 
-      {dialog ? (
+      {dialog && (dialog.mode === "edit" ? canEditDomain : canCreateDomain) ? (
         <DomainDialog
           domains={domains}
           projects={projects}
@@ -311,12 +337,14 @@ export function DomainsPage() {
 }
 
 function DomainList({
+  canCreate,
   domains,
   isLoading,
   selectedDomainId,
   onAdd,
   onSelect,
 }: {
+  canCreate: boolean;
   domains: Domain[];
   isLoading: boolean;
   selectedDomainId: string | null;
@@ -348,14 +376,16 @@ function DomainList({
             Add a hostname now, then attach it to a project later.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onAdd}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-        >
-          <Plus size={14} weight="bold" />
-          Add Domain
-        </button>
+        {canCreate ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            <Plus size={14} weight="bold" />
+            Add Domain
+          </button>
+        ) : null}
       </section>
     );
   }
@@ -404,6 +434,9 @@ function DomainList({
 
 function DomainDetail({
   activeTab,
+  canDelete,
+  canEdit,
+  canRetry,
   copiedValue,
   dnsState,
   domain,
@@ -418,6 +451,9 @@ function DomainDetail({
   onTabChange,
 }: {
   activeTab: "records" | "assignment";
+  canDelete: boolean;
+  canEdit: boolean;
+  canRetry: boolean;
   copiedValue: string | null;
   dnsState: DnsState | undefined;
   domain: Domain;
@@ -480,14 +516,16 @@ function DomainDetail({
             )}
             Refresh
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
-          >
-            <PencilSimple size={15} />
-            Edit
-          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+            >
+              <PencilSimple size={15} />
+              Edit
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -509,6 +547,7 @@ function DomainDetail({
       <div className="flex flex-1 flex-col gap-5 p-5">
         {activeTab === "records" ? (
           <DnsRecordsPanel
+            canRetry={canRetry}
             copiedValue={copiedValue}
             dnsState={dnsState}
             domain={domain}
@@ -517,6 +556,8 @@ function DomainDetail({
           />
         ) : (
           <AssignmentPanel
+            canDelete={canDelete}
+            canEdit={canEdit}
             domain={domain}
             projects={projects}
             onAssignProject={onAssignProject}
@@ -529,12 +570,14 @@ function DomainDetail({
 }
 
 function DnsRecordsPanel({
+  canRetry,
   copiedValue,
   dnsState,
   domain,
   onCopy,
   onRetry,
 }: {
+  canRetry: boolean;
   copiedValue: string | null;
   dnsState: DnsState | undefined;
   domain: Domain;
@@ -629,28 +672,34 @@ function DnsRecordsPanel({
         <span className="text-sm text-muted-foreground">
           DNS changes can take a few minutes to propagate.
         </span>
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={["pending", "validating_dns", "generating_ssl"].includes(
-            domain.status,
-          )}
-          className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <ArrowClockwise size={13} />
-          Recheck DNS
-        </button>
+        {canRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={["pending", "validating_dns", "generating_ssl"].includes(
+              domain.status,
+            )}
+            className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <ArrowClockwise size={13} />
+            Recheck DNS
+          </button>
+        ) : null}
       </div>
     </>
   );
 }
 
 function AssignmentPanel({
+  canDelete,
+  canEdit,
   domain,
   projects,
   onAssignProject,
   onDelete,
 }: {
+  canDelete: boolean;
+  canEdit: boolean;
   domain: Domain;
   projects: Project[];
   onAssignProject: (
@@ -677,7 +726,7 @@ function AssignmentPanel({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!isChanged || isSaving) return;
+    if (!canEdit || !isChanged || isSaving) return;
 
     setError(null);
     setIsSaving(true);
@@ -704,6 +753,7 @@ function AssignmentPanel({
           id="domain-project"
           value={projectId}
           onChange={(event) => setProjectId(event.target.value)}
+          disabled={!canEdit}
           className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
         >
           <option value="">Unassigned</option>
@@ -741,15 +791,19 @@ function AssignmentPanel({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="submit"
-          disabled={!isChanged || isSaving}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isSaving ? <CircleNotch size={14} className="animate-spin" /> : null}
-          Save Link
-        </button>
-        {domain.projectId ? (
+        {canEdit ? (
+          <button
+            type="submit"
+            disabled={!isChanged || isSaving}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSaving ? (
+              <CircleNotch size={14} className="animate-spin" />
+            ) : null}
+            Save Link
+          </button>
+        ) : null}
+        {domain.projectId && canEdit ? (
           <button
             type="button"
             onClick={() => setProjectId("")}
@@ -759,14 +813,16 @@ function AssignmentPanel({
             Detach
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onDelete}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-destructive/40 bg-background px-4 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10"
-        >
-          <Trash size={14} />
-          Delete
-        </button>
+        {canDelete ? (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-destructive/40 bg-background px-4 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10"
+          >
+            <Trash size={14} />
+            Delete
+          </button>
+        ) : null}
       </div>
     </form>
   );
@@ -959,7 +1015,13 @@ function DomainDialog({
   );
 }
 
-function EmptyDetail({ onAdd }: { onAdd: () => void }) {
+function EmptyDetail({
+  canCreate,
+  onAdd,
+}: {
+  canCreate: boolean;
+  onAdd: () => void;
+}) {
   return (
     <section className="flex min-h-[520px] flex-col items-center justify-center gap-4 rounded-md border border-border bg-background p-8 text-center">
       <div className="flex size-10 items-center justify-center rounded-md border border-border text-muted-foreground">
@@ -973,14 +1035,16 @@ function EmptyDetail({ onAdd }: { onAdd: () => void }) {
           Domain configuration and project links will appear here.
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onAdd}
-        className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-      >
-        <Plus size={14} weight="bold" />
-        Add Domain
-      </button>
+      {canCreate ? (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+        >
+          <Plus size={14} weight="bold" />
+          Add Domain
+        </button>
+      ) : null}
     </section>
   );
 }

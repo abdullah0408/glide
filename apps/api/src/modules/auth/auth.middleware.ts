@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import { isAllowedCorsOrigin } from "../../middlewares/cors.middleware.js";
 import { authService } from "./auth.service.js";
 import type { AuthSession } from "./auth.types.js";
+import { isSuperAdmin } from "./permissions.js";
 import { getSessionToken } from "./session-cookie.js";
 
 declare global {
@@ -48,7 +49,7 @@ export const requireAuth: RequestHandler = async (request, response, next) => {
 };
 
 export const requireAdmin: RequestHandler = (request, response, next) => {
-  if (request.auth?.user.role !== "admin") {
+  if (!isSuperAdmin(request.auth?.user)) {
     response.status(403).json({ error: "Admin access required" });
     return;
   }
