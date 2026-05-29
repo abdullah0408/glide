@@ -29,6 +29,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@glide/marketplace':
+        specifier: workspace:*
+        version: link:../../packages/marketplace
       '@glide/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -160,6 +163,22 @@ importers:
         version: 5.9.3
 
   packages/config: {}
+
+  packages/marketplace:
+    dependencies:
+      '@glide/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@glide/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.19.19
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
 
   packages/shared:
     devDependencies:

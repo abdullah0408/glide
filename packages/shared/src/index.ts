@@ -1,3 +1,5 @@
+import type { ProjectKind } from "./marketplace.js";
+
 export const DEPLOYMENT_STATUSES = [
   "queued",
   "cloning",
@@ -18,6 +20,8 @@ export type Deployment = {
   imageTag: string | null;
   containerName: string | null;
   hostPort: number | null;
+  hostPorts: number[];
+  resolvedCompose: string;
   url: string | null;
   logs: string;
   error: string | null;
@@ -34,6 +38,7 @@ export type ProjectDeploymentSummary = Pick<
   | "imageTag"
   | "containerName"
   | "hostPort"
+  | "hostPorts"
   | "url"
   | "error"
   | "createdAt"
@@ -44,6 +49,7 @@ export type ProjectDeploymentSummary = Pick<
 export type Project = {
   id: string;
   name: string;
+  kind: ProjectKind;
   repositoryUrl: string;
   rootDirectory: string;
   buildCommand: string;
@@ -51,6 +57,8 @@ export type Project = {
   environmentVariables: string;
   port: number;
   domain: string;
+  composeFile: string;
+  templateSlug: string | null;
   url: string;
   latestDeployment: ProjectDeploymentSummary | null;
   createdAt: string;
@@ -110,6 +118,12 @@ export type FrameworkDetectionResult = {
 export { createLogger } from "./logger.js";
 export { DOMAIN_STATUSES, SSL_STATUSES } from "./domain.js";
 export {
+  isMarketplaceCategory,
+  isProjectKind,
+  MARKETPLACE_CATEGORIES,
+  PROJECT_KINDS,
+} from "./marketplace.js";
+export {
   isPermission,
   isUserRole,
   PERMISSIONS,
@@ -125,6 +139,14 @@ export type {
   SslStatus,
 } from "./domain.js";
 export type { LogContext, Logger, LoggerOptions, LogLevel } from "./logger.js";
+export type {
+  MarketplaceCategory,
+  MarketplaceEnvSpec,
+  MarketplacePortSpec,
+  MarketplaceTemplate,
+  MarketplaceTemplateSummary,
+  ProjectKind,
+} from "./marketplace.js";
 export type {
   Permission,
   UserAssignablePermission,

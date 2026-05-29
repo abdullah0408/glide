@@ -1,8 +1,9 @@
-import type { DeploymentStatus } from "@glide/shared";
+import type { DeploymentStatus, ProjectKind } from "@glide/shared";
 
 export type ProjectRecord = {
   id: string;
   name: string;
+  kind: ProjectKind;
   repositoryUrl: string;
   rootDirectory: string;
   buildCommand: string;
@@ -10,6 +11,8 @@ export type ProjectRecord = {
   environmentVariables: string;
   port: number;
   domain: string;
+  composeFile: string;
+  templateSlug: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -23,6 +26,8 @@ export type DeploymentRecord = {
   imageTag: string | null;
   containerName: string | null;
   hostPort: number | null;
+  hostPorts: number[];
+  resolvedCompose: string;
   logs: string;
   error: string | null;
   createdAt: Date;
@@ -30,7 +35,8 @@ export type DeploymentRecord = {
   finishedAt: Date | null;
 };
 
-export type CreateProjectInput = {
+export type CreateGitProjectInput = {
+  kind: "git";
   name: string;
   repositoryUrl: string;
   rootDirectory: string;
@@ -41,7 +47,31 @@ export type CreateProjectInput = {
   domain: string;
 };
 
-export type UpdateProjectInput = Partial<CreateProjectInput>;
+export type CreateComposeProjectInput = {
+  kind: "compose";
+  name: string;
+  domain: string;
+  environmentVariables: string;
+  composeFile: string;
+  templateSlug: string | null;
+  port: number;
+};
+
+export type CreateProjectInput =
+  | CreateGitProjectInput
+  | CreateComposeProjectInput;
+
+export type UpdateProjectInput = Partial<{
+  name: string;
+  repositoryUrl: string;
+  rootDirectory: string;
+  buildCommand: string;
+  startCommand: string;
+  environmentVariables: string;
+  port: number;
+  domain: string;
+  composeFile: string;
+}>;
 
 export type DeploymentPatch = Partial<
   Pick<
@@ -51,6 +81,8 @@ export type DeploymentPatch = Partial<
     | "imageTag"
     | "containerName"
     | "hostPort"
+    | "hostPorts"
+    | "resolvedCompose"
     | "logs"
     | "error"
   >

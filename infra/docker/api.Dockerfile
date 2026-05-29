@@ -13,6 +13,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY packages/config/package.json packages/config/package.json
 COPY packages/config/tsconfig packages/config/tsconfig
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/marketplace/package.json packages/marketplace/package.json
 COPY apps/api/package.json apps/api/package.json
 
 RUN pnpm install --frozen-lockfile
@@ -20,9 +21,11 @@ RUN pnpm install --frozen-lockfile
 FROM deps AS build
 
 COPY packages/shared packages/shared
+COPY packages/marketplace packages/marketplace
 COPY apps/api apps/api
 
 RUN pnpm --filter @glide/shared build
+RUN pnpm --filter @glide/marketplace build
 RUN pnpm --filter @glide/api build
 
 FROM base AS prod-deps
@@ -31,6 +34,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/config/package.json packages/config/package.json
 COPY packages/config/tsconfig packages/config/tsconfig
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/marketplace/package.json packages/marketplace/package.json
 COPY apps/api/package.json apps/api/package.json
 
 RUN pnpm install --prod --frozen-lockfile
@@ -45,6 +49,8 @@ ENV API_PORT="3001"
 
 COPY --from=prod-deps /app /app
 COPY --from=build /app/packages/shared/dist packages/shared/dist
+COPY --from=build /app/packages/marketplace/dist packages/marketplace/dist
+COPY --from=build /app/packages/marketplace/templates packages/marketplace/templates
 COPY --from=build /app/apps/api/dist apps/api/dist
 
 WORKDIR /app/apps/api

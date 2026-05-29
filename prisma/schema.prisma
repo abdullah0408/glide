@@ -22,6 +22,11 @@ enum SslStatus {
   failed
 }
 
+enum ProjectKind {
+  git
+  compose
+}
+
 enum DeploymentStatus {
   queued
   cloning
@@ -115,6 +120,7 @@ model Project {
   id String @id @default(cuid())
 
   name                 String
+  kind                 ProjectKind @default(git)
   repositoryUrl        String
   rootDirectory        String @default(".")
   buildCommand         String @default("npm run build")
@@ -122,6 +128,8 @@ model Project {
   environmentVariables String @default("")
   port                 Int    @default(3000)
   domain               String @unique
+  composeFile          String @default("")
+  templateSlug         String?
 
   deployments Deployment[]
   domains     Domain[]
@@ -143,6 +151,8 @@ model Deployment {
   imageTag      String?
   containerName String?
   hostPort      Int?
+  hostPorts        String @default("[]")
+  resolvedCompose  String @default("")
   logs          String @default("")
   error         String?
 

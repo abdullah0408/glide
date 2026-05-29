@@ -1,0 +1,24 @@
+{
+  "slug": "n8n",
+  "name": "n8n",
+  "description": "Fair-code licensed workflow automation tool. Easily automate tasks across different services.",
+  "category": "devtools",
+  "icon": "FlowArrow",
+  "ports": [
+    { "name": "GLIDE_PORT", "label": "Web UI", "container": 5678 }
+  ],
+  "env": [
+    {
+      "key": "N8N_BASIC_AUTH_USER",
+      "label": "Basic auth user",
+      "default": "admin",
+      "required": true
+    },
+    {
+      "key": "N8N_BASIC_AUTH_PASSWORD",
+      "label": "Basic auth password",
+      "required": true,
+      "secret": true
+    }
+  ]
+}

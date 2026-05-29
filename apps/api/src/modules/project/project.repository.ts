@@ -12,10 +12,42 @@ function createId(prefix: string): string {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
+type RawDeploymentRow = Omit<DeploymentRecord, "hostPorts"> & {
+  hostPorts: string;
+};
+
+function parseHostPorts(value: string | null | undefined): number[] {
+  if (!value) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(value);
+    if (
+      Array.isArray(parsed) &&
+      parsed.every((entry) => typeof entry === "number")
+    ) {
+      return parsed as number[];
+    }
+  } catch {
+    // fall through
+  }
+
+  return [];
+}
+
+function mapDeployment(row: RawDeploymentRow): DeploymentRecord {
+  return {
+    ...row,
+    hostPorts: parseHostPorts(row.hostPorts),
+  };
+}
+
 const projectSelect = `
   SELECT
     id,
     name,
+    kind,
     "repositoryUrl",
     "rootDirectory",
     "buildCommand",
@@ -23,6 +55,8 @@ const projectSelect = `
     "environmentVariables",
     port,
     domain,
+    "composeFile",
+    "templateSlug",
     "createdAt",
     "updatedAt"
   FROM "Project"
@@ -38,6 +72,8 @@ const deploymentSelect = `
     "imageTag",
     "containerName",
     "hostPort",
+    "hostPorts",
+    "resolvedCompose",
     logs,
     error,
     "createdAt",
@@ -50,6 +86,7 @@ const projectReturning = `
   RETURNING
     id,
     name,
+    kind,
     "repositoryUrl",
     "rootDirectory",
     "buildCommand",
@@ -57,6 +94,8 @@ const projectReturning = `
     "environmentVariables",
     port,
     domain,
+    "composeFile",
+    "templateSlug",
     "createdAt",
     "updatedAt"
 `;
@@ -71,6 +110,8 @@ const deploymentReturning = `
     "imageTag",
     "containerName",
     "hostPort",
+    "hostPorts",
+    "resolvedCompose",
     logs,
     error,
     "createdAt",
@@ -81,11 +122,31 @@ const deploymentReturning = `
 export const projectRepository = {
   async createProject(input: CreateProjectInput): Promise<ProjectRecord> {
     const id = createId("project");
+    const baseValues =
+      input.kind === "git"
+        ? {
+            repositoryUrl: input.repositoryUrl,
+            rootDirectory: input.rootDirectory,
+            buildCommand: input.buildCommand,
+            startCommand: input.startCommand,
+            composeFile: "",
+            templateSlug: null as string | null,
+          }
+        : {
+            repositoryUrl: "",
+            rootDirectory: ".",
+            buildCommand: "",
+            startCommand: "",
+            composeFile: input.composeFile,
+            templateSlug: input.templateSlug,
+          };
+
     const rows = await query<ProjectRecord>(
       `
         INSERT INTO "Project" (
           id,
           name,
+          kind,
           "repositoryUrl",
           "rootDirectory",
           "buildCommand",
@@ -93,22 +154,27 @@ export const projectRepository = {
           "environmentVariables",
           port,
           domain,
+          "composeFile",
+          "templateSlug",
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
         ${projectReturning}
       `,
       [
         id,
         input.name,
-        input.repositoryUrl,
-        input.rootDirectory,
-        input.buildCommand,
-        input.startCommand,
+        input.kind,
+        baseValues.repositoryUrl,
+        baseValues.rootDirectory,
+        baseValues.buildCommand,
+        baseValues.startCommand,
         input.environmentVariables,
         input.port,
         input.domain,
+        baseValues.composeFile,
+        baseValues.templateSlug,
       ],
     );
 
@@ -164,7 +230,7 @@ export const projectRepository = {
     triggeredByUserId: string | null,
   ): Promise<DeploymentRecord> {
     const id = createId("deployment");
-    const rows = await query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         INSERT INTO "Deployment" (
           id,
@@ -181,11 +247,11 @@ export const projectRepository = {
       [id, projectId, triggeredByUserId],
     );
 
-    return rows[0] as DeploymentRecord;
+    return mapDeployment(rows[0] as RawDeploymentRow);
   },
 
   async findDeploymentById(id: string): Promise<DeploymentRecord | null> {
-    const rows = await query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
         WHERE id = $1
@@ -193,14 +259,14 @@ export const projectRepository = {
       [id],
     );
 
-    return rows[0] ?? null;
+    return rows[0] ? mapDeployment(rows[0]) : null;
   },
 
   async findDeploymentByIdAndProject(
     id: string,
     projectId: string,
   ): Promise<DeploymentRecord | null> {
-    const rows = await query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
         WHERE id = $1
@@ -209,13 +275,13 @@ export const projectRepository = {
       [id, projectId],
     );
 
-    return rows[0] ?? null;
+    return rows[0] ? mapDeployment(rows[0]) : null;
   },
 
   async findDeploymentsByProject(
     projectId: string,
   ): Promise<DeploymentRecord[]> {
-    return query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
         WHERE "projectId" = $1
@@ -223,12 +289,14 @@ export const projectRepository = {
       `,
       [projectId],
     );
+
+    return rows.map(mapDeployment);
   },
 
   async findLatestDeployment(
     projectId: string,
   ): Promise<DeploymentRecord | null> {
-    const rows = await query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
         WHERE "projectId" = $1
@@ -238,7 +306,7 @@ export const projectRepository = {
       [projectId],
     );
 
-    return rows[0] ?? null;
+    return rows[0] ? mapDeployment(rows[0]) : null;
   },
 
   async stopDeploymentsByProject(projectId: string): Promise<void> {
@@ -257,7 +325,7 @@ export const projectRepository = {
   },
 
   async findLatestDeployments(): Promise<Map<string, DeploymentRecord>> {
-    const rows = await query<DeploymentRecord>(`
+    const rows = await query<RawDeploymentRow>(`
       SELECT DISTINCT ON ("projectId")
         id,
         "projectId",
@@ -267,6 +335,8 @@ export const projectRepository = {
         "imageTag",
         "containerName",
         "hostPort",
+        "hostPorts",
+        "resolvedCompose",
         logs,
         error,
         "createdAt",
@@ -276,7 +346,7 @@ export const projectRepository = {
       ORDER BY "projectId", "createdAt" DESC
     `);
 
-    return new Map(rows.map((row) => [row.projectId, row]));
+    return new Map(rows.map((row) => [row.projectId, mapDeployment(row)]));
   },
 
   async updateProject(
@@ -284,9 +354,12 @@ export const projectRepository = {
     input: UpdateProjectInput,
   ): Promise<ProjectRecord | null> {
     const assignments: string[] = [];
-    const values: Array<string | number> = [id];
+    const values: Array<string | number | null> = [id];
 
-    function addAssignment(column: string, value: string | number): void {
+    function addAssignment(
+      column: string,
+      value: string | number | null,
+    ): void {
       values.push(value);
       assignments.push(`${column} = $${values.length}`);
     }
@@ -323,6 +396,10 @@ export const projectRepository = {
       addAssignment("domain", input.domain);
     }
 
+    if (input.composeFile !== undefined) {
+      addAssignment('"composeFile"', input.composeFile);
+    }
+
     if (assignments.length === 0) {
       return this.findProjectById(id);
     }
@@ -346,7 +423,7 @@ export const projectRepository = {
     id: string,
     patch: DeploymentPatch,
   ): Promise<DeploymentRecord> {
-    const rows = await query<DeploymentRecord>(
+    const rows = await query<RawDeploymentRow>(
       `
         UPDATE "Deployment"
         SET
@@ -355,13 +432,15 @@ export const projectRepository = {
           "imageTag" = COALESCE($4::text, "imageTag"),
           "containerName" = COALESCE($5::text, "containerName"),
           "hostPort" = COALESCE($6::integer, "hostPort"),
-          logs = COALESCE($7::text, logs),
+          "hostPorts" = COALESCE($7::text, "hostPorts"),
+          "resolvedCompose" = COALESCE($8::text, "resolvedCompose"),
+          logs = COALESCE($9::text, logs),
           error = CASE
-            WHEN $8::boolean THEN $9::text
+            WHEN $10::boolean THEN $11::text
             ELSE error
           END,
           "finishedAt" = CASE
-            WHEN $10::boolean THEN $11::timestamp
+            WHEN $12::boolean THEN $13::timestamp
             ELSE "finishedAt"
           END,
           "updatedAt" = NOW()
@@ -375,6 +454,8 @@ export const projectRepository = {
         patch.imageTag ?? null,
         patch.containerName ?? null,
         patch.hostPort ?? null,
+        patch.hostPorts ? JSON.stringify(patch.hostPorts) : null,
+        patch.resolvedCompose ?? null,
         patch.logs ?? null,
         Object.hasOwn(patch, "error"),
         patch.error ?? null,
@@ -383,7 +464,7 @@ export const projectRepository = {
       ],
     );
 
-    return rows[0] as DeploymentRecord;
+    return mapDeployment(rows[0] as RawDeploymentRow);
   },
 
   async appendDeploymentLogs(id: string, chunk: string): Promise<void> {

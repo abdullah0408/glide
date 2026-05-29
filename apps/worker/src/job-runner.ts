@@ -1,9 +1,13 @@
 import {
   ApiClientError,
   apiClient,
+  type ComposeJobManifest,
+  type GitJobManifest,
   type JobManifest,
   type JobStatusPayload,
 } from "./api-client.js";
+import { composeDeploymentService } from "./compose-deployment.service.js";
+import { env } from "./config.js";
 import { dockerDeploymentService } from "./docker-deployment.service.js";
 import { logger } from "./logger.js";
 
@@ -41,6 +45,14 @@ function statusPayload(input: JobStatusPayload): JobStatusPayload {
     payload.hostPort = input.hostPort;
   }
 
+  if (input.hostPorts !== undefined) {
+    payload.hostPorts = input.hostPorts;
+  }
+
+  if (input.resolvedCompose !== undefined) {
+    payload.resolvedCompose = input.resolvedCompose;
+  }
+
   if (input.error !== undefined) {
     payload.error = input.error;
   }
@@ -52,7 +64,7 @@ function statusPayload(input: JobStatusPayload): JobStatusPayload {
   return payload;
 }
 
-async function runDeployment(job: JobManifest): Promise<void> {
+async function runGitDeployment(job: GitJobManifest): Promise<void> {
   const writeLog = (chunk: string) => apiClient.appendJobLog(job.id, chunk);
 
   await apiClient.updateJobStatus(job.id, { status: "cloning" });
@@ -103,6 +115,42 @@ async function runDeployment(job: JobManifest): Promise<void> {
   );
 }
 
+async function runComposeDeployment(job: ComposeJobManifest): Promise<void> {
+  const writeLog = (chunk: string) => apiClient.appendJobLog(job.id, chunk);
+
+  await apiClient.updateJobStatus(job.id, { status: "deploying" });
+
+  const result = await composeDeploymentService.runDeployment(
+    job,
+    writeLog,
+    env.deploymentHostPortStart,
+  );
+
+  await apiClient.updateJobStatus(
+    job.id,
+    statusPayload({
+      status: "running",
+      containerName: result.containerName,
+      hostPort: result.hostPort,
+      hostPorts: result.hostPorts,
+      resolvedCompose: result.resolvedCompose,
+      finished: true,
+    }),
+  );
+
+  const portList = result.hostPorts.join(", ");
+  await writeLog(`\nCompose stack running. Allocated ports: ${portList}\n`);
+}
+
+async function runDeployment(job: JobManifest): Promise<void> {
+  if (job.kind === "compose") {
+    await runComposeDeployment(job);
+    return;
+  }
+
+  await runGitDeployment(job);
+}
+
 export function isJobRunning(jobId: string): boolean {
   return runningJobs.has(jobId);
 }
@@ -122,7 +170,7 @@ export async function runVerifiedJob(jobId: string): Promise<void> {
     const message = errorMessage(error);
     logger.error("deployment failed", { jobId, error });
 
-    if (job && jobWasClosed(error)) {
+    if (job && jobWasClosed(error) && job.kind === "git") {
       await dockerDeploymentService.cleanupProjectResources(job.projectId);
     }
 

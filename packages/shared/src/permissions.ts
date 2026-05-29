@@ -14,6 +14,8 @@ export const PERMISSIONS = [
   "domains:delete",
   "domains:retry",
   "logs:view",
+  "marketplace:view",
+  "marketplace:install",
   "users:view",
   "users:create",
   "users:edit",
@@ -40,6 +42,8 @@ export const USER_ASSIGNABLE_PERMISSIONS = [
   "domains:delete",
   "domains:retry",
   "logs:view",
+  "marketplace:view",
+  "marketplace:install",
 ] as const satisfies readonly Permission[];
 
 export type UserAssignablePermission =

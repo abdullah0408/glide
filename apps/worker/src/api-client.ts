@@ -6,9 +6,15 @@ type ApiResponse<T> = {
   data: T;
 };
 
-export type JobManifest = {
+export type WorkerComposePort = {
+  name: string;
+  container: number;
+};
+
+export type GitJobManifest = {
   id: string;
   projectId: string;
+  kind: "git";
   repositoryUrl: string;
   rootDirectory: string;
   buildCommand: string;
@@ -17,12 +23,25 @@ export type JobManifest = {
   port: number;
 };
 
+export type ComposeJobManifest = {
+  id: string;
+  projectId: string;
+  kind: "compose";
+  composeFile: string;
+  environmentVariables: string;
+  ports: WorkerComposePort[];
+};
+
+export type JobManifest = GitJobManifest | ComposeJobManifest;
+
 export type JobStatusPayload = {
   status: DeploymentStatus;
   commitSha?: string;
   imageTag?: string;
   containerName?: string;
   hostPort?: number;
+  hostPorts?: number[];
+  resolvedCompose?: string;
   error?: string;
   finished?: boolean;
 };

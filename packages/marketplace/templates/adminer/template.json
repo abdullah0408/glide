@@ -1,0 +1,11 @@
+{
+  "slug": "adminer",
+  "name": "Adminer",
+  "description": "Full-featured database management tool written in PHP. Lightweight alternative to phpMyAdmin.",
+  "category": "devtools",
+  "icon": "Database",
+  "ports": [
+    { "name": "GLIDE_PORT", "label": "Web UI", "container": 8080 }
+  ],
+  "env": []
+}

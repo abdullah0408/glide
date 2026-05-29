@@ -1,6 +1,10 @@
 import { domainToASCII } from "node:url";
 import { normalizeDomain } from "../domain/domain.validation.js";
-import type { CreateProjectInput, UpdateProjectInput } from "./project.types.js";
+import type {
+  CreateComposeProjectInput,
+  CreateGitProjectInput,
+  UpdateProjectInput,
+} from "./project.types.js";
 
 const DEFAULT_BUILD_COMMAND = "npm run build";
 const DEFAULT_START_COMMAND = "npm run start";
@@ -10,10 +14,20 @@ const GIT_URL_PATTERN =
 const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-type ValidationResult =
+type GitValidationResult =
   | {
       success: true;
-      data: CreateProjectInput;
+      data: CreateGitProjectInput;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+type ComposeValidationResult =
+  | {
+      success: true;
+      data: CreateComposeProjectInput;
     }
   | {
       success: false;
@@ -141,7 +155,7 @@ export function defaultProjectDomain(name: string, baseDomain: string): string {
 export function validateCreateProject(
   body: unknown,
   baseDomain: string,
-): ValidationResult {
+): GitValidationResult {
   if (!body || typeof body !== "object") {
     return { success: false, error: "Body must be an object" };
   }
@@ -159,6 +173,7 @@ export function validateCreateProject(
     return {
       success: true,
       data: {
+        kind: "git",
         name,
         repositoryUrl,
         rootDirectory: normalizeRootDirectory(data.rootDirectory),
@@ -189,6 +204,59 @@ export function validateCreateProject(
     };
   }
 }
+
+export function validateCreateComposeProject(
+  body: unknown,
+  options: {
+    baseDomain: string;
+    composeFile: string;
+    templateSlug: string | null;
+    primaryContainerPort: number;
+  },
+): ComposeValidationResult {
+  if (!body || typeof body !== "object") {
+    return { success: false, error: "Body must be an object" };
+  }
+
+  const data = body as Record<string, unknown>;
+
+  try {
+    const name = normalizeText(data.name, "name");
+
+    return {
+      success: true,
+      data: {
+        kind: "compose",
+        name,
+        domain:
+          typeof data.domain === "string" && data.domain.trim()
+            ? normalizeDomain(data.domain)
+            : defaultProjectDomain(name, options.baseDomain),
+        environmentVariables: normalizeEnvironmentVariables(
+          data.environmentVariables,
+        ),
+        composeFile: options.composeFile,
+        templateSlug: options.templateSlug,
+        port: options.primaryContainerPort,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "invalid compose project",
+    };
+  }
+}
+
+export function normalizeProjectName(value: unknown): string {
+  return normalizeText(value, "name");
+}
+
+export {
+  defaultProjectDomain as defaultDomainForProjectName,
+  normalizeEnvironmentVariables,
+  normalizePort,
+};
 
 export function validateUpdateProject(body: unknown): UpdateValidationResult {
   if (!body || typeof body !== "object") {

@@ -11,6 +11,7 @@
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@glide/marketplace": "workspace:*",
     "@glide/shared": "workspace:*",
     "dotenv": "^17.4.2",
     "express": "^4.21.2",

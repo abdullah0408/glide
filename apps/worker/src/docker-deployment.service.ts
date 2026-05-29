@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { env } from "./config.js";
 import { logger } from "./logger.js";
-import type { JobManifest } from "./api-client.js";
+import type { GitJobManifest } from "./api-client.js";
 
 const execFileAsync = promisify(execFile);
 const maxBuffer = 1024 * 1024 * 20;
@@ -134,7 +134,7 @@ function environmentArgs(entries: string[]): string[] {
   return entries.flatMap((entry) => ["-e", entry]);
 }
 
-function appEnvironment(job: JobManifest, command: string): string[] {
+function appEnvironment(job: GitJobManifest, command: string): string[] {
   return [
     ...parseEnvironmentVariables(job.environmentVariables),
     `PORT=${job.port}`,
@@ -361,7 +361,7 @@ export const dockerDeploymentService = {
   },
 
   async cloneRepository(
-    job: JobManifest,
+    job: GitJobManifest,
     onLog: LogWriter,
   ): Promise<{ volumeName: string; commitSha: string }> {
     const volumeName = this.volumeName(job.projectId, job.id);
@@ -424,7 +424,7 @@ export const dockerDeploymentService = {
   },
 
   async buildProject(
-    job: JobManifest,
+    job: GitJobManifest,
     volumeName: string,
     onLog: LogWriter,
   ): Promise<{ imageTag: string }> {
@@ -459,7 +459,7 @@ export const dockerDeploymentService = {
   },
 
   async runContainer(
-    job: JobManifest,
+    job: GitJobManifest,
     volumeName: string,
     onLog: LogWriter,
   ): Promise<{ containerName: string; hostPort: number; url: string }> {

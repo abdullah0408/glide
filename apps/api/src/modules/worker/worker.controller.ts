@@ -67,6 +67,10 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
   const containerName = optionalString(payload.containerName, "containerName");
   const hostPort = optionalNumber(payload.hostPort, "hostPort");
   const error = optionalString(payload.error, "error");
+  const resolvedCompose = optionalString(
+    payload.resolvedCompose,
+    "resolvedCompose",
+  );
 
   if (commitSha !== undefined) {
     patch.commitSha = commitSha;
@@ -82,6 +86,23 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
 
   if (hostPort !== undefined) {
     patch.hostPort = hostPort;
+  }
+
+  if (resolvedCompose !== undefined) {
+    patch.resolvedCompose = resolvedCompose;
+  }
+
+  if (payload.hostPorts !== undefined) {
+    if (
+      !Array.isArray(payload.hostPorts) ||
+      !payload.hostPorts.every(
+        (entry) => typeof entry === "number" && Number.isInteger(entry),
+      )
+    ) {
+      throw new Error("hostPorts must be an array of integers");
+    }
+
+    patch.hostPorts = payload.hostPorts as number[];
   }
 
   if (error !== undefined) {

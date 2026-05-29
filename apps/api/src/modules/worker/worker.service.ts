@@ -3,19 +3,35 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
+import { marketplaceCatalog } from "../marketplace/marketplace.catalog.js";
 import { projectRepository } from "../project/project.repository.js";
 import type { DeploymentPatch } from "../project/project.types.js";
 
-export type WorkerJobManifest = {
-  id: string;
-  projectId: string;
-  repositoryUrl: string;
-  rootDirectory: string;
-  buildCommand: string;
-  startCommand: string;
-  environmentVariables: string;
-  port: number;
+export type WorkerComposePort = {
+  name: string;
+  container: number;
 };
+
+export type WorkerJobManifest =
+  | {
+      id: string;
+      projectId: string;
+      kind: "git";
+      repositoryUrl: string;
+      rootDirectory: string;
+      buildCommand: string;
+      startCommand: string;
+      environmentVariables: string;
+      port: number;
+    }
+  | {
+      id: string;
+      projectId: string;
+      kind: "compose";
+      composeFile: string;
+      environmentVariables: string;
+      ports: WorkerComposePort[];
+    };
 
 export type WorkerJobStatusPatch = DeploymentPatch & {
   status: DeploymentStatus;
@@ -26,6 +42,23 @@ export function isDeploymentStatus(value: unknown): value is DeploymentStatus {
     typeof value === "string" &&
     (DEPLOYMENT_STATUSES as readonly string[]).includes(value)
   );
+}
+
+function composePortsForProject(templateSlug: string | null): WorkerComposePort[] {
+  if (!templateSlug) {
+    return [{ name: "GLIDE_PORT", container: 0 }];
+  }
+
+  const template = marketplaceCatalog.get(templateSlug);
+
+  if (!template) {
+    return [{ name: "GLIDE_PORT", container: 0 }];
+  }
+
+  return template.ports.map((spec) => ({
+    name: spec.name,
+    container: spec.container,
+  }));
 }
 
 export const workerService = {
@@ -50,9 +83,21 @@ export const workerService = {
       return null;
     }
 
+    if (project.kind === "compose") {
+      return {
+        id: deployment.id,
+        projectId: project.id,
+        kind: "compose",
+        composeFile: project.composeFile,
+        environmentVariables: project.environmentVariables,
+        ports: composePortsForProject(project.templateSlug),
+      };
+    }
+
     return {
       id: deployment.id,
       projectId: project.id,
+      kind: "git",
       repositoryUrl: project.repositoryUrl,
       rootDirectory: project.rootDirectory,
       buildCommand: project.buildCommand,

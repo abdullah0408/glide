@@ -1,0 +1,18 @@
+{
+  "slug": "redis",
+  "name": "Redis",
+  "description": "In-memory data structure store, used as a distributed key-value database, cache, and message broker.",
+  "category": "databases",
+  "icon": "Lightning",
+  "ports": [
+    { "name": "GLIDE_PORT", "label": "Redis", "container": 6379 }
+  ],
+  "env": [
+    {
+      "key": "REDIS_PASSWORD",
+      "label": "Password (leave blank to disable auth)",
+      "default": "",
+      "secret": true
+    }
+  ]
+}

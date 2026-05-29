@@ -134,6 +134,7 @@ function toDeploymentSummary(
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
     hostPort: deployment.hostPort,
+    hostPorts: deployment.hostPorts,
     url: localhostUrl(deployment.hostPort),
     error: deployment.error,
     createdAt: deployment.createdAt.toISOString(),
@@ -151,6 +152,8 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
     hostPort: deployment.hostPort,
+    hostPorts: deployment.hostPorts,
+    resolvedCompose: deployment.resolvedCompose,
     url: localhostUrl(deployment.hostPort),
     logs: deployment.logs,
     error: deployment.error,
@@ -167,6 +170,7 @@ function toProjectResponse(
   return {
     id: project.id,
     name: project.name,
+    kind: project.kind,
     repositoryUrl: project.repositoryUrl,
     rootDirectory: project.rootDirectory,
     buildCommand: project.buildCommand,
@@ -174,6 +178,8 @@ function toProjectResponse(
     environmentVariables: project.environmentVariables,
     port: project.port,
     domain: project.domain,
+    composeFile: project.composeFile,
+    templateSlug: project.templateSlug,
     url: caddyUrl(project.domain),
     latestDeployment: toDeploymentSummary(latestDeployment),
     createdAt: project.createdAt.toISOString(),
@@ -255,6 +261,8 @@ export const projectService = {
 
     return toProjectResponse(project, deployment);
   },
+
+  toProjectResponse,
 
   async getProjects(): Promise<Project[]> {
     const [projects, latestDeployments] = await Promise.all([

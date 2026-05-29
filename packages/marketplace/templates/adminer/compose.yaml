@@ -1,0 +1,6 @@
+services:
+  adminer:
+    image: adminer:latest
+    restart: unless-stopped
+    ports:
+      - "${GLIDE_PORT}:8080"

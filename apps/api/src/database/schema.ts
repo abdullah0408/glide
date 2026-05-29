@@ -176,6 +176,13 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    ALTER TABLE "Project"
+      ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'git',
+      ADD COLUMN IF NOT EXISTS "composeFile" text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "templateSlug" text;
+  `);
+
+  await query(`
     ALTER TABLE "Domain"
       ADD COLUMN IF NOT EXISTS "projectId" text;
   `);
@@ -218,7 +225,9 @@ export async function ensureDatabaseSchema(): Promise<void> {
   await query(`
     ALTER TABLE "Deployment"
       ADD COLUMN IF NOT EXISTS "hostPort" integer,
-      ADD COLUMN IF NOT EXISTS "triggeredByUserId" text;
+      ADD COLUMN IF NOT EXISTS "triggeredByUserId" text,
+      ADD COLUMN IF NOT EXISTS "hostPorts" text NOT NULL DEFAULT '[]',
+      ADD COLUMN IF NOT EXISTS "resolvedCompose" text NOT NULL DEFAULT '';
   `);
 
   await query(`
