@@ -11,6 +11,19 @@ const maxBuffer = 1024 * 1024 * 20;
 
 type LogWriter = (chunk: string) => Promise<void>;
 
+function writeStreamLog(
+  onLog: LogWriter,
+  chunk: string,
+  context: Record<string, unknown>,
+): void {
+  void onLog(chunk).catch((error) => {
+    logger.warn("failed to write streamed compose log", {
+      ...context,
+      error,
+    });
+  });
+}
+
 function safeDockerName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
 }
@@ -150,8 +163,12 @@ async function runStreamingCommand(
 
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => void onLog(chunk));
-    child.stderr.on("data", (chunk: string) => void onLog(chunk));
+    child.stdout.on("data", (chunk: string) => {
+      writeStreamLog(onLog, chunk, { command, title, stream: "stdout" });
+    });
+    child.stderr.on("data", (chunk: string) => {
+      writeStreamLog(onLog, chunk, { command, title, stream: "stderr" });
+    });
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) {
@@ -241,8 +258,12 @@ function followComposeLogs(
 
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => void onLog(chunk));
-  child.stderr.on("data", (chunk: string) => void onLog(chunk));
+  child.stdout.on("data", (chunk: string) => {
+    writeStreamLog(onLog, chunk, { composeProject, stream: "stdout" });
+  });
+  child.stderr.on("data", (chunk: string) => {
+    writeStreamLog(onLog, chunk, { composeProject, stream: "stderr" });
+  });
   child.on("error", (error) => {
     logger.warn("compose log streaming failed", { composeProject, error });
   });

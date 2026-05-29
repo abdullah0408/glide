@@ -15,6 +15,19 @@ type CommandOptions = {
   title?: string;
 };
 
+function writeStreamLog(
+  onLog: LogWriter,
+  chunk: string,
+  context: Record<string, unknown>,
+): void {
+  void onLog(chunk).catch((error) => {
+    logger.warn("failed to write streamed deployment log", {
+      ...context,
+      error,
+    });
+  });
+}
+
 function formatCommand(command: string, args: string[]): string {
   return [command, ...args].join(" ");
 }
@@ -163,10 +176,10 @@ async function runStreamingCommand(
     child.stderr.setEncoding("utf8");
 
     child.stdout.on("data", (chunk: string) => {
-      void onLog(chunk);
+      writeStreamLog(onLog, chunk, { command, title, stream: "stdout" });
     });
     child.stderr.on("data", (chunk: string) => {
-      void onLog(chunk);
+      writeStreamLog(onLog, chunk, { command, title, stream: "stderr" });
     });
     child.on("error", reject);
     child.on("close", (code) => {
@@ -526,10 +539,10 @@ export const dockerDeploymentService = {
     child.stderr.setEncoding("utf8");
 
     child.stdout.on("data", (chunk: string) => {
-      void onLog(chunk);
+      writeStreamLog(onLog, chunk, { containerName, stream: "stdout" });
     });
     child.stderr.on("data", (chunk: string) => {
-      void onLog(chunk);
+      writeStreamLog(onLog, chunk, { containerName, stream: "stderr" });
     });
     child.on("error", (error) => {
       logger.warn("failed to stream runtime container logs", {
