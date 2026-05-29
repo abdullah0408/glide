@@ -14,6 +14,8 @@ The project is designed for operators who want a lightweight deployment control 
 - PostgreSQL persistence for users, sessions, projects, deployments, and domains.
 - Caddy gateway support for generated domain configs and SSL readiness checks.
 - Per-project Caddy access analytics for host, path, status, latency, IP, user-agent, and timestamp.
+- Private GitHub repository support through manual tokens or the standalone managed GitHub connector.
+- Docker Compose marketplace templates through `packages/marketplace`.
 - pnpm workspace with shared TypeScript types and shared TypeScript configuration.
 - Docker Compose stack for local or server deployment.
 
@@ -22,10 +24,13 @@ The project is designed for operators who want a lightweight deployment control 
 ```txt
 apps/
   api/        Express API, auth, projects, domains, worker callbacks
+  github-connector/
+              Standalone Next.js GitHub App connector for managed private repo access
   web/        React/Vite dashboard
   worker/     Signed deployment worker
 
 packages/
+  marketplace/ Local Docker Compose marketplace template catalog
   shared/     Shared TypeScript types and logger
   config/     Shared TypeScript config
 
@@ -168,6 +173,9 @@ Important variables:
 | `DEPLOYMENT_PUBLIC_PORT`      | Public gateway port used when building project URLs.                                          |
 | `SERVER_PUBLIC_IP`            | Expected public IP for domain validation.                                                     |
 | `PUBLIC_IP_LOOKUP_URL`        | Fallback URL used to discover the server public IP.                                           |
+| `GITHUB_CONNECTOR_URL`        | Optional default URL for the managed Glide GitHub Connector.                                  |
+| `GITHUB_CONNECTOR_STATE_SECRET` | HMAC secret used to sign managed connector return state.                                    |
+| `GITHUB_API_TIMEOUT_MS`       | Timeout for GitHub and connector API calls.                                                   |
 | `CADDY_SITES_DIR`             | Directory where generated Caddy site files are written.                                       |
 | `CADDY_ACCESS_LOGS_DIR`       | Directory where Caddy writes per-project JSON access logs.                                    |
 | `CADDY_CONTAINER_NAME`        | Caddy container name used for validation/reload commands.                                     |
@@ -182,6 +190,36 @@ Important variables:
 
 For Compose, several service-to-service values are injected directly by `docker-compose.yml`. For host-based development, make sure `DATABASE_URL`, `GLIDE_API_URL`, and `GLIDE_WORKER_URL` point to services reachable from your machine.
 
+## GitHub Private Repositories
+
+Glide supports public GitHub repositories without configuration. For private repositories, open **Settings -> GitHub** and choose one of two modes.
+
+### Manual Token Mode
+
+Manual mode keeps everything inside the self-hosted Glide instance. Paste a fine-grained GitHub personal access token with:
+
+- Repository metadata: read-only.
+- Repository contents: read-only.
+- Access to the repositories you want Glide to deploy.
+
+Glide stores the token in its local `AppSetting` JSON and never returns it through the API after saving. The dashboard only shows whether a token is set. During deployment, the API passes the token to the worker in the signed job manifest, and the worker uses it only to build an authenticated GitHub clone URL inside the clone command. The authenticated URL is not used in log titles.
+
+### Managed Connector Mode
+
+Managed mode uses a central Glide-owned GitHub App connector. This is the easiest flow for open-source users because each operator does not need to create and maintain their own GitHub App.
+
+The self-hosted dashboard redirects to the connector at:
+
+```txt
+<connector-url>/connect?instanceUrl=...&returnUrl=...&state=...
+```
+
+The connector starts the GitHub App installation flow, receives GitHub's callback, links the installation to the originating self-hosted Glide instance, and redirects back with a one-time connection id and secret. Glide stores those credentials locally and uses them to ask the connector for repository lists and short-lived installation tokens.
+
+The connector never exposes the GitHub App private key to self-hosted instances. Installation tokens come from GitHub, are short-lived, and are not stored in Glide's database.
+
+The connector app lives in `apps/github-connector` and is intentionally standalone. It has its own Next.js package, Dockerfile, and Compose file so it can be deployed separately, for example on Vercel or a central server. Its GitHub App needs read-only repository metadata and contents permissions.
+
 ## How Glide Deploys a Project
 
 When a project is created or redeployed:
@@ -190,14 +228,15 @@ When a project is created or redeployed:
 2. The API sends a signed `POST /jobs/run` request to the worker.
 3. The worker verifies the request signature, timestamp, nonce, worker id, and body.
 4. The worker fetches the deployment manifest from the API.
-5. A temporary container clones the GitHub repository.
-6. Glide resolves the commit SHA and stores it with the deployment.
-7. A temporary container installs dependencies and runs the build command.
-8. Any existing runtime container for the project is removed.
-9. Glide finds an available localhost host port.
-10. A runtime container starts with the project volume mounted.
-11. Logs are appended back to the deployment record.
-12. The dashboard polls the API and shows the latest status and logs.
+5. If the repository needs private access, the API resolves a manual token or short-lived connector token and includes it in the manifest.
+6. A temporary container clones the GitHub repository.
+7. Glide resolves the commit SHA and stores it with the deployment.
+8. A temporary container installs dependencies and runs the build command.
+9. Any existing runtime container for the project is removed.
+10. Glide finds an available localhost host port.
+11. A runtime container starts with the project volume mounted.
+12. Logs are appended back to the deployment record.
+13. The dashboard polls the API and shows the latest status and logs.
 
 Supported repository URL formats:
 
@@ -221,6 +260,7 @@ The project form supports:
 
 - Project name
 - GitHub repository URL
+- GitHub repository picker when a GitHub connection is configured
 - Root directory
 - Build command
 - Start command
@@ -375,11 +415,13 @@ Glide runs untrusted repository code in Docker containers and mounts the Docker 
 Recommended precautions:
 
 - Use long random values for `GLIDE_WORKER_SIGNING_SECRET` and `GLIDE_WORKER_API_TOKEN`.
+- Use a long random value for `GITHUB_CONNECTOR_STATE_SECRET` before enabling managed GitHub connector mode.
 - Run Glide on infrastructure dedicated to deployments.
 - Keep the worker private whenever possible by using a private network, VPN, or firewall rules.
 - Use HTTPS between API, worker, dashboard, and public domains in production.
 - Do not expose PostgreSQL, Docker, or internal worker endpoints to the public internet.
 - Review project environment variables before deployment because they are passed to runtime containers.
+- Treat GitHub personal access tokens, connector secrets, and email provider API keys as sensitive database contents.
 - Keep Docker, Node images, and base system packages updated.
 
 This project is still early-stage. Review the known limitations before using it for production workloads.
@@ -389,6 +431,8 @@ This project is still early-stage. Review the known limitations before using it 
 - Project deployment reverse proxying through Caddy exists as a helper but is not fully wired into the deployment flow.
 - There is no deployment queue, concurrency limit, cancellation endpoint, or cleanup job for old Docker volumes.
 - Deployments are optimized for Node-style projects.
+- Private repository cloning requires HTTPS GitHub URLs; SSH URLs remain useful for public or separately authenticated environments.
+- The managed connector is a central dependency by design. Manual token mode has no central dependency.
 - Automated tests are not present yet.
 - Database migrations are not wired in; startup currently creates or patches tables manually.
 - Deployment logs are stored in the database and polled by the dashboard.

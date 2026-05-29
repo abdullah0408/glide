@@ -3,6 +3,7 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
+import { githubService } from "../github/github.service.js";
 import { marketplaceCatalog } from "../marketplace/marketplace.catalog.js";
 import { projectRepository } from "../project/project.repository.js";
 import type { DeploymentPatch } from "../project/project.types.js";
@@ -23,6 +24,8 @@ export type WorkerJobManifest =
       startCommand: string;
       environmentVariables: string;
       port: number;
+      cloneToken?: string;
+      cloneTokenExpiresAt?: string;
     }
   | {
       id: string;
@@ -94,6 +97,10 @@ export const workerService = {
       };
     }
 
+    const credential = await githubService.getCloneCredentialForRepository(
+      project.repositoryUrl,
+    );
+
     return {
       id: deployment.id,
       projectId: project.id,
@@ -104,6 +111,10 @@ export const workerService = {
       startCommand: project.startCommand,
       environmentVariables: project.environmentVariables,
       port: project.port,
+      ...(credential?.token ? { cloneToken: credential.token } : {}),
+      ...(credential?.expiresAt
+        ? { cloneTokenExpiresAt: credential.expiresAt }
+        : {}),
     };
   },
 

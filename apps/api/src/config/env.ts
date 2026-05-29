@@ -66,6 +66,8 @@ export const env = {
   sslMaxAttempts: numberFromEnv("SSL_MAX_ATTEMPTS", 24),
   dnsTimeoutMs: numberFromEnv("DNS_TIMEOUT_MS", 5000),
   githubToken: process.env.GITHUB_TOKEN ?? "",
+  githubConnectorUrl: process.env.GITHUB_CONNECTOR_URL ?? "",
+  githubConnectorStateSecret: process.env.GITHUB_CONNECTOR_STATE_SECRET ?? "",
   githubApiTimeoutMs: numberFromEnv("GITHUB_API_TIMEOUT_MS", 5000),
   authSessionDays: numberFromEnv("AUTH_SESSION_DAYS", 7),
   corsOrigins: listFromEnv("CORS_ORIGINS"),

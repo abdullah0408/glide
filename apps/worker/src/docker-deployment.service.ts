@@ -13,6 +13,7 @@ type LogWriter = (chunk: string) => Promise<void>;
 
 type CommandOptions = {
   title?: string;
+  env?: Record<string, string>;
 };
 
 function writeStreamLog(
@@ -111,6 +112,48 @@ function cloneScript(): string {
   ].join("\n");
 }
 
+function githubCloneUrlWithToken(repositoryUrl: string, token?: string): string {
+  if (!token) {
+    return repositoryUrl;
+  }
+
+  try {
+    const url = new URL(repositoryUrl);
+
+    if (url.protocol !== "https:" || url.hostname !== "github.com") {
+      return repositoryUrl;
+    }
+
+    const path = url.pathname.replace(/\/+$/, "");
+
+    if (!/^\/[^/]+\/[^/]+(?:\.git)?$/.test(path)) {
+      return repositoryUrl;
+    }
+
+    url.username = "x-access-token";
+    url.password = token;
+    url.pathname = path.endsWith(".git") ? path : `${path}.git`;
+    url.search = "";
+    url.hash = "";
+
+    return url.toString();
+  } catch {
+    return repositoryUrl;
+  }
+}
+
+function redactSecret(value: string, secret?: string): string {
+  if (!secret) {
+    return value;
+  }
+
+  return value
+    .split(secret)
+    .join("[redacted]")
+    .split(encodeURIComponent(secret))
+    .join("[redacted]");
+}
+
 function buildScript(): string {
   return [
     "set -eu",
@@ -170,6 +213,7 @@ async function runStreamingCommand(
   await new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "pipe"],
+      env: options.env ? { ...process.env, ...options.env } : process.env,
     });
 
     child.stdout.setEncoding("utf8");
@@ -378,6 +422,13 @@ export const dockerDeploymentService = {
     onLog: LogWriter,
   ): Promise<{ volumeName: string; commitSha: string }> {
     const volumeName = this.volumeName(job.projectId, job.id);
+    const repositoryUrl = githubCloneUrlWithToken(
+      job.repositoryUrl,
+      job.cloneToken,
+    );
+    const cloneLog: LogWriter = (chunk) =>
+      onLog(redactSecret(chunk, job.cloneToken));
+
     await onLog(`\nCreating clean deployment volume ${volumeName}\n`);
     await execFileAsync("docker", ["volume", "rm", "-f", volumeName], {
       maxBuffer,
@@ -406,15 +457,18 @@ export const dockerDeploymentService = {
         "-v",
         `${volumeName}:${workspaceMountPath}`,
         "-e",
-        `GIT_REPOSITORY_URL=${job.repositoryUrl}`,
+        "GIT_REPOSITORY_URL",
         env.deploymentNodeImage,
         "sh",
         "-lc",
         cloneScript(),
       ],
-      onLog,
+      cloneLog,
       {
         title: `docker run ${env.deploymentNodeImage} clone ${job.repositoryUrl}`,
+        env: {
+          GIT_REPOSITORY_URL: repositoryUrl,
+        },
       },
     );
 

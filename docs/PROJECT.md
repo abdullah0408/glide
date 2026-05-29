@@ -13,7 +13,9 @@ Glide is a pnpm workspace with these main parts:
 | `apps/web`        | React/Vite dashboard for creating projects, triggering deployments, viewing deployment logs, and seeing domain SSL state.                        |
 | `apps/api`        | Express API. Owns HTTP routes, validation, database access, signed deployment dispatch, DNS checks, and Caddy config updates.                    |
 | `apps/worker`     | Express worker that accepts signed deployment jobs, verifies freshness/nonces, runs Docker deployments, and reports status/logs back to the API. |
+| `apps/github-connector` | Standalone Next.js GitHub App connector intended for Vercel or a central server, separate from the self-hosted Compose stack.            |
 | `packages/shared` | Shared TypeScript types and logger used by API, web, and worker.                                                                                 |
+| `packages/marketplace` | Local Docker Compose marketplace template catalog.                                                                                        |
 | `packages/config` | Shared TypeScript config files.                                                                                                                  |
 | `prisma`          | Prisma schema that mirrors the database shape. Runtime database access currently uses `pg` and handwritten SQL, not Prisma Client.               |
 | `infra/docker`    | Dockerfiles for API, web, worker, and JavaScript runtime images.                                                                                 |
@@ -38,6 +40,8 @@ const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
 It polls projects, domains, and deployment logs every second. The current UI supports:
 
 - Creating a project from a GitHub repository URL.
+- Connecting GitHub with manual PAT mode or managed connector mode.
+- Choosing accessible GitHub repositories from the project create flow.
 - Setting project name, primary domain, root directory, build command, start command, environment variables, and container port.
 - Adding custom domains as standalone records or assigning them to a project.
 - Assigning multiple custom domains to one project, detaching domains from projects, retrying domain provisioning, and deleting domains.
@@ -96,6 +100,42 @@ The worker exposes `POST /jobs/run` and only accepts signed requests from the AP
 After accepting a job, the worker fetches the job manifest from `GET /api/worker/jobs/:jobId` using `GLIDE_WORKER_API_TOKEN`, verifies the API still considers the job runnable, runs the Docker deployment, and reports status/logs through `/api/worker/jobs/:jobId/status` and `/api/worker/jobs/:jobId/logs`.
 
 Important current-state note: files named `domain-provisioning.worker.ts` and `ssl-monitor.worker.ts` still live inside the API module and have TODO comments saying they should move to the worker.
+
+### GitHub Connector
+
+Package: `@glide/github-connector`
+
+`apps/github-connector` is a separate Next.js app for the managed GitHub connection path. It is designed to be deployed independently from a self-hosted Glide instance, for example on Vercel or a small central server. The connector owns the GitHub App private key, creates short-lived installation tokens, lists installation repositories, and authenticates Glide instances with a `connectionId` plus `connectionSecret`.
+
+The connector exposes:
+
+- `GET /` for a simple landing page.
+- `GET /api/health`.
+- `GET /connect` to create a connector session and redirect to GitHub App installation.
+- `GET /api/github/callback` to consume the GitHub install callback and redirect back to the originating Glide dashboard.
+- `POST /api/repos`, `POST /api/token`, and `POST /api/disconnect` for connected Glide instances.
+
+The connector stores connection state in `CONNECTOR_DATABASE_URL`, intended for a Neon/PostgreSQL database. It does not store GitHub installation tokens.
+
+### GitHub Private Repository Access
+
+Self-hosted Glide supports two private repository modes:
+
+| Mode      | Behavior                                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `manual`  | Operator stores a fine-grained GitHub PAT in Glide settings. The token is used for repo listing, detection, and clone credentials.         |
+| `managed` | Operator connects through the central GitHub connector. Glide stores connector credentials and asks the connector for short-lived tokens. |
+| `none`    | Public GitHub repositories continue to work without credentials.                                                                           |
+
+Manual mode has no central dependency. Managed mode has the easiest UX because operators do not need to create their own GitHub App, but the self-hosted instance depends on the hosted connector.
+
+Secrets are masked in API responses:
+
+- Manual PATs are stored but never returned.
+- Connector secrets are stored but never returned.
+- GitHub installation tokens are temporary and are not stored in the database.
+
+The deployment manifest may include `cloneToken` and `cloneTokenExpiresAt` for GitHub projects. The worker transforms HTTPS GitHub clone URLs into authenticated clone URLs only inside the clone command and redacts the token from streamed clone logs.
 
 ### Caddy
 
@@ -798,6 +838,9 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `CADDY_HTTPS_PORT`                    | `443` in Compose                                                 | Compose                | Host HTTPS port mapped to Caddy port 443.                                                                                        |
 | `SERVER_PUBLIC_IP`                    | empty                                                            | API domain checks      | Expected public IP. If empty, API fetches it.                                                                                    |
 | `PUBLIC_IP_LOOKUP_URL`                | `https://api.ipify.org`                                          | API domain checks      | URL used to discover public IP.                                                                                                  |
+| `GITHUB_CONNECTOR_URL`                | empty                                                            | API                    | Default managed GitHub Connector URL.                                                                                            |
+| `GITHUB_CONNECTOR_STATE_SECRET`       | empty                                                            | API                    | Secret used to sign managed connector return state. Falls back to worker secrets if unset.                                        |
+| `GITHUB_API_TIMEOUT_MS`               | `5000`                                                           | API                    | Timeout for GitHub and connector API calls.                                                                                      |
 | `CADDY_SITES_DIR`                     | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API                    | Directory where generated `.caddy` files are written.                                                                            |
 | `CADDY_ACCESS_LOGS_DIR`               | `CADDY_SITES_DIR/access-logs` locally, `/etc/caddy/sites/access-logs` in Compose | API, Caddy config      | Directory where Caddy writes per-project JSON access logs.                                                                       |
 | `CADDY_CONTAINER_NAME`                | `glide-caddy`                                                    | API                    | Container name used for `docker exec` reloads.                                                                                   |
@@ -843,6 +886,7 @@ App-specific commands:
 pnpm --filter @glide/web dev
 pnpm --filter @glide/api dev
 pnpm --filter @glide/worker dev
+pnpm --filter @glide/github-connector dev
 pnpm --filter @glide/shared build
 ```
 

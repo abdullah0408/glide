@@ -5,6 +5,7 @@ import type {
   FrameworkDetectionSlug,
 } from "@glide/shared";
 import { env } from "../../config/env.js";
+import { githubService } from "../github/github.service.js";
 
 const GITHUB_API_BASE_URL = "https://api.github.com";
 
@@ -84,13 +85,18 @@ function parseGitHubRepositoryUrl(repositoryUrl: string): RepositoryParts {
   return { owner, repo };
 }
 
-function githubHeaders(accept: string): Record<string, string> {
+function githubHeaders(
+  accept: string,
+  authorizationHeader: string | null,
+): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: accept,
     "User-Agent": "glide-framework-detector",
   };
 
-  if (env.githubToken) {
+  if (authorizationHeader) {
+    headers.Authorization = authorizationHeader;
+  } else if (env.githubToken) {
     headers.Authorization = `Bearer ${env.githubToken}`;
   }
 
@@ -100,13 +106,14 @@ function githubHeaders(accept: string): Record<string, string> {
 async function fetchWithTimeout(
   url: string,
   accept: string,
+  authorizationHeader: string | null,
 ): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), env.githubApiTimeoutMs);
 
   try {
     return await fetch(url, {
-      headers: githubHeaders(accept),
+      headers: githubHeaders(accept, authorizationHeader),
       signal: controller.signal,
     });
   } catch (error) {
@@ -120,10 +127,14 @@ async function fetchWithTimeout(
   }
 }
 
-async function fetchGitHubJson<T>(path: string): Promise<T> {
+async function fetchGitHubJson<T>(
+  path: string,
+  authorizationHeader: string | null,
+): Promise<T> {
   const response = await fetchWithTimeout(
     `${GITHUB_API_BASE_URL}${path}`,
     "application/vnd.github+json",
+    authorizationHeader,
   );
 
   if (response.status === 404) {
@@ -147,10 +158,14 @@ async function fetchGitHubJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function fetchOptionalGitHubText(path: string): Promise<string | null> {
+async function fetchOptionalGitHubText(
+  path: string,
+  authorizationHeader: string | null,
+): Promise<string | null> {
   const response = await fetchWithTimeout(
     `${GITHUB_API_BASE_URL}${path}`,
     "application/vnd.github.raw+json",
+    authorizationHeader,
   );
 
   if (response.status === 404) {
@@ -182,9 +197,11 @@ async function fetchRootFiles(
   owner: string,
   repo: string,
   branch: string,
+  authorizationHeader: string | null,
 ): Promise<Set<string>> {
   const rootFiles = await fetchGitHubJson<GitHubContentItem[]>(
     `/repos/${owner}/${repo}/contents?ref=${encodeURIComponent(branch)}`,
+    authorizationHeader,
   );
 
   return new Set(rootFiles.map((item) => item.name));
@@ -194,11 +211,13 @@ async function fetchRootPackageJson(
   owner: string,
   repo: string,
   branch: string,
+  authorizationHeader: string | null,
 ): Promise<PackageJson | null> {
   const rawPackageJson = await fetchOptionalGitHubText(
     `/repos/${owner}/${repo}/contents/${encodePath(
       "package.json",
     )}?ref=${encodeURIComponent(branch)}`,
+    authorizationHeader,
   );
 
   if (!rawPackageJson) {
@@ -603,14 +622,17 @@ export const projectDetectionService = {
     repositoryUrl: string,
   ): Promise<FrameworkDetectionResult> {
     const { owner, repo } = parseGitHubRepositoryUrl(repositoryUrl);
+    const authorizationHeader =
+      await githubService.getAuthorizationHeaderForRepository(repositoryUrl);
     const repository = await fetchGitHubJson<GitHubRepository>(
       `/repos/${owner}/${repo}`,
+      authorizationHeader,
     );
     const defaultBranch = repository.default_branch;
 
     const [files, packageJson] = await Promise.all([
-      fetchRootFiles(owner, repo, defaultBranch),
-      fetchRootPackageJson(owner, repo, defaultBranch),
+      fetchRootFiles(owner, repo, defaultBranch, authorizationHeader),
+      fetchRootPackageJson(owner, repo, defaultBranch, authorizationHeader),
     ]);
     const context: DetectionContext = {
       files,

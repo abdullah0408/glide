@@ -21,6 +21,8 @@ export type GitJobManifest = {
   startCommand: string;
   environmentVariables: string;
   port: number;
+  cloneToken?: string;
+  cloneTokenExpiresAt?: string;
 };
 
 export type ComposeJobManifest = {

@@ -6,7 +6,9 @@ import {
   FolderSimple,
   GitBranch,
   GitCommit,
+  GithubLogo,
   Globe,
+  Lock,
   MagnifyingGlass,
   Play,
   Plus,
@@ -41,6 +43,23 @@ type ProjectFormState = {
   environmentVariables: string;
   port: string;
   domain: string;
+};
+
+type GithubRepo = {
+  id: number;
+  owner: string;
+  name: string;
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+  cloneUrl: string;
+  htmlUrl: string;
+};
+
+type GithubSettingsSummary = {
+  mode: "none" | "manual" | "managed";
+  manualTokenSet: boolean;
+  connectorConnected: boolean;
 };
 
 const emptyForm: ProjectFormState = {
@@ -366,13 +385,19 @@ function CreateProjectDialog({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const { hasPermission } = useAuth();
   const [form, setForm] = useState<ProjectFormState>(emptyForm);
   const [detection, setDetection] = useState<FrameworkDetectionResult | null>(
     null,
   );
+  const [repos, setRepos] = useState<GithubRepo[]>([]);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [showRepoPicker, setShowRepoPicker] = useState(false);
+  const [githubAvailable, setGithubAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
+  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
 
   const canDetect = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(
     form.repositoryUrl.trim(),
@@ -388,6 +413,38 @@ function CreateProjectDialog({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!hasPermission("github:view")) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadGithubSettings() {
+      try {
+        const settings =
+          await apiFetch<GithubSettingsSummary>("/github/settings");
+
+        if (cancelled) return;
+
+        setGithubAvailable(
+          (settings.mode === "manual" && settings.manualTokenSet) ||
+            (settings.mode === "managed" && settings.connectorConnected),
+        );
+      } catch {
+        if (!cancelled) {
+          setGithubAvailable(false);
+        }
+      }
+    }
+
+    void loadGithubSettings();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPermission]);
 
   function updateField(field: keyof ProjectFormState, value: string) {
     setForm((current) => ({
@@ -426,6 +483,35 @@ function CreateProjectDialog({
     } finally {
       setIsDetecting(false);
     }
+  }
+
+  async function loadGithubRepos() {
+    setShowRepoPicker(true);
+
+    if (repos.length > 0 || isLoadingRepos) {
+      return;
+    }
+
+    setError(null);
+    setIsLoadingRepos(true);
+
+    try {
+      setRepos(await apiFetch<GithubRepo[]>("/github/repos"));
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load GitHub repositories."));
+    } finally {
+      setIsLoadingRepos(false);
+    }
+  }
+
+  function selectRepo(repo: GithubRepo) {
+    setForm((current) => ({
+      ...current,
+      name: current.name || repo.name,
+      repositoryUrl: repo.cloneUrl,
+    }));
+    setDetection(null);
+    setShowRepoPicker(false);
   }
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
@@ -478,7 +564,7 @@ function CreateProjectDialog({
           </button>
         </header>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto]">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_auto]">
           <FormField
             label="GitHub repository"
             value={form.repositoryUrl}
@@ -489,6 +575,23 @@ function CreateProjectDialog({
             placeholder="https://github.com/owner/repo"
             required
           />
+          {githubAvailable ? (
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => void loadGithubRepos()}
+                disabled={isLoadingRepos}
+                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+              >
+                {isLoadingRepos ? (
+                  <CircleNotch size={14} className="animate-spin" />
+                ) : (
+                  <GithubLogo size={14} />
+                )}
+                Choose
+              </button>
+            </div>
+          ) : null}
           <div className="flex items-end">
             <button
               type="button"
@@ -505,6 +608,17 @@ function CreateProjectDialog({
             </button>
           </div>
         </div>
+
+        {showRepoPicker ? (
+          <GithubRepoPicker
+            isLoading={isLoadingRepos}
+            repos={repos}
+            search={repoSearch}
+            onClose={() => setShowRepoPicker(false)}
+            onSearch={setRepoSearch}
+            onSelect={selectRepo}
+          />
+        ) : null}
 
         {detection ? <DetectionSummary detection={detection} /> : null}
 
@@ -637,6 +751,107 @@ function DetectionSummary({
           ))}
         </ul>
       ) : null}
+    </section>
+  );
+}
+
+function GithubRepoPicker({
+  isLoading,
+  repos,
+  search,
+  onClose,
+  onSearch,
+  onSelect,
+}: {
+  isLoading: boolean;
+  repos: GithubRepo[];
+  search: string;
+  onClose: () => void;
+  onSearch: (value: string) => void;
+  onSelect: (repo: GithubRepo) => void;
+}) {
+  const query = search.trim().toLowerCase();
+  const filtered = query
+    ? repos.filter((repo) =>
+        [repo.fullName, repo.defaultBranch, repo.private ? "private" : "public"]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+      )
+    : repos;
+
+  return (
+    <section className="rounded-md border border-border bg-secondary/20 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <GithubLogo size={15} className="text-muted-foreground" />
+          <h3 className="text-xs font-semibold text-foreground">
+            GitHub repositories
+          </h3>
+          <span className="font-mono text-[10px] text-muted-foreground">
+            {filtered.length} / {repos.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+          aria-label="Close GitHub repositories"
+        >
+          <X size={13} />
+        </button>
+      </div>
+
+      <div className="relative mt-3">
+        <MagnifyingGlass
+          size={13}
+          className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+        />
+        <input
+          type="text"
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          placeholder="Search repositories..."
+          className="h-9 w-full rounded-md border border-border bg-background pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+        />
+      </div>
+
+      <div className="mt-3 max-h-64 overflow-auto rounded-md border border-border bg-background">
+        {isLoading ? (
+          <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
+            <CircleNotch size={13} className="animate-spin" />
+            Loading repositories...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="px-3 py-3 text-xs text-muted-foreground">
+            No repositories found.
+          </div>
+        ) : (
+          filtered.map((repo, index) => (
+            <button
+              key={repo.id}
+              type="button"
+              onClick={() => onSelect(repo)}
+              className={[
+                "flex w-full items-center gap-3 border-border px-3 py-2 text-left transition-colors hover:bg-secondary/60",
+                index > 0 ? "border-t" : "",
+              ].join(" ")}
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground">
+                {repo.private ? <Lock size={14} /> : <GithubLogo size={14} />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-foreground">
+                  {repo.fullName}
+                </span>
+                <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                  {repo.private ? "private" : "public"} / {repo.defaultBranch}
+                </span>
+              </span>
+            </button>
+          ))
+        )}
+      </div>
     </section>
   );
 }

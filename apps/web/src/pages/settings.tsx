@@ -4,6 +4,7 @@ import {
   Desktop,
   DeviceMobile,
   Envelope,
+  GithubLogo,
   GlobeHemisphereWest,
   Key,
   MapPin,
@@ -22,6 +23,7 @@ import {
   type UserRole,
 } from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 
 import { PageHeading } from "@/components/ui/page-heading";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -31,6 +33,7 @@ import { cn } from "@/lib/utils";
 type SettingsSection =
   | "permissions"
   | "users"
+  | "github"
   | "password"
   | "sessions"
   | "dashboard-domain"
@@ -70,6 +73,12 @@ const settingsTabs: Array<{
 }> = [
   { id: "permissions", icon: User, label: "My Permissions" },
   { id: "users", icon: UsersThree, label: "Users" },
+  {
+    id: "github",
+    icon: GithubLogo,
+    label: "GitHub",
+    requires: "github:view",
+  },
   { id: "password", icon: Key, label: "Password" },
   { id: "sessions", icon: ShieldCheck, label: "Sessions" },
   {
@@ -103,6 +112,14 @@ export function SettingsPage() {
         hasPermission("sub_admins:delete") ||
         hasPermission("users:permissions:edit") ||
         hasPermission("sub_admins:permissions:edit")
+      );
+    }
+
+    if (tab.id === "github") {
+      return (
+        hasPermission("github:view") ||
+        hasPermission("github:connect") ||
+        hasPermission("github:edit")
       );
     }
 
@@ -141,6 +158,7 @@ export function SettingsPage() {
         <div className="flex flex-col gap-6 lg:col-span-2">
           {activeSection === "permissions" ? <PermissionsCard /> : null}
           {activeSection === "users" ? <UsersCard /> : null}
+          {activeSection === "github" ? <GithubSettingsCard /> : null}
           {activeSection === "password" ? <PasswordCard /> : null}
           {activeSection === "sessions" ? <SessionsCard /> : null}
           {activeSection === "dashboard-domain" ? (
@@ -705,6 +723,411 @@ function roleLabel(role: UserRole): string {
     case "user":
       return "User";
   }
+}
+
+type GithubConnectionMode = "none" | "manual" | "managed";
+
+type GithubSettingsResponse = {
+  mode: GithubConnectionMode;
+  manualTokenSet: boolean;
+  connectorUrl: string | null;
+  connectorConnectionId: string | null;
+  connectorConnectionSecretSet: boolean;
+  connectorConnected: boolean;
+  githubAccount: string | null;
+  installationId: string | null;
+  updatedAt: string;
+};
+
+type GithubTestResponse = {
+  ok: true;
+  account: string | null;
+  repoCount: number;
+};
+
+function GithubSettingsCard() {
+  const { hasPermission } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [settings, setSettings] = useState<GithubSettingsResponse | null>(null);
+  const [mode, setMode] = useState<GithubConnectionMode>("none");
+  const [manualToken, setManualToken] = useState("");
+  const [connectorUrl, setConnectorUrl] = useState("");
+  const [repoCount, setRepoCount] = useState<number | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const canEdit = hasPermission("github:edit");
+  const canConnect = hasPermission("github:connect");
+
+  function applySettings(next: GithubSettingsResponse) {
+    setSettings(next);
+    setMode(next.mode);
+    setConnectorUrl(next.connectorUrl ?? "");
+    setManualToken("");
+  }
+
+  async function loadSettings() {
+    const next = await apiFetch<GithubSettingsResponse>("/github/settings");
+    applySettings(next);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const next = await apiFetch<GithubSettingsResponse>("/github/settings");
+
+        if (cancelled) return;
+
+        applySettings(next);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to load GitHub settings."));
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (searchParams.get("githubCallback") !== "1") {
+      return;
+    }
+
+    const connectionId = searchParams.get("connectionId");
+    const connectionSecret = searchParams.get("connectionSecret");
+    const installationId = searchParams.get("installationId");
+    const githubAccount = searchParams.get("githubAccount");
+    const state = searchParams.get("state");
+
+    if (!connectionId || !connectionSecret || !installationId || !state) {
+      setError("GitHub connector callback was missing required values.");
+      return;
+    }
+
+    let cancelled = false;
+
+    async function saveConnection() {
+      setIsSaving(true);
+      setMessage(null);
+      setError(null);
+
+      try {
+        const next = await apiFetch<GithubSettingsResponse>(
+          "/github/connection",
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              connectionId,
+              connectionSecret,
+              installationId,
+              githubAccount,
+              state,
+            }),
+          },
+        );
+
+        if (cancelled) return;
+
+        applySettings(next);
+        setMessage("GitHub connector connected.");
+        setSearchParams({});
+      } catch (err) {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to save GitHub connection."));
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSaving(false);
+        }
+      }
+    }
+
+    void saveConnection();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, setSearchParams]);
+
+  async function saveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canEdit || isSaving) return;
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    const payload: Record<string, unknown> = {
+      mode,
+    };
+
+    if (mode === "manual" && manualToken.trim()) {
+      payload.manualToken = manualToken.trim();
+    }
+
+    if (mode === "managed") {
+      payload.connectorUrl = connectorUrl.trim();
+    }
+
+    try {
+      const next = await apiFetch<GithubSettingsResponse>("/github/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+
+      applySettings(next);
+      setRepoCount(null);
+      setMessage("GitHub settings saved.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to save GitHub settings."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function testConnection() {
+    if (isTesting) return;
+
+    setIsTesting(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const result = await apiFetch<GithubTestResponse>("/github/test", {
+        method: "POST",
+      });
+      setRepoCount(result.repoCount);
+      setMessage(
+        `Connected${result.account ? ` as ${result.account}` : ""}. ${result.repoCount} repositories visible.`,
+      );
+      await loadSettings();
+    } catch (err) {
+      setError(errorMessage(err, "GitHub connection test failed."));
+    } finally {
+      setIsTesting(false);
+    }
+  }
+
+  async function listRepositories() {
+    setIsTesting(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const repos = await apiFetch<Array<{ id: number }>>("/github/repos");
+      setRepoCount(repos.length);
+      setMessage(`${repos.length} repositories visible.`);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to list GitHub repositories."));
+    } finally {
+      setIsTesting(false);
+    }
+  }
+
+  async function connectWithGithub() {
+    if (!canConnect || !canEdit || isSaving) return;
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiFetch<GithubSettingsResponse>("/github/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          mode: "managed",
+          connectorUrl: connectorUrl.trim(),
+        }),
+      });
+      const result = await apiFetch<{ url: string; state: string }>(
+        "/github/connect-url",
+      );
+      window.location.assign(result.url);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to start GitHub connector flow."));
+      setIsSaving(false);
+    }
+  }
+
+  async function disconnectConnector() {
+    if (!canConnect || !window.confirm("Disconnect the GitHub connector?")) {
+      return;
+    }
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      const next = await apiFetch<GithubSettingsResponse>(
+        "/github/connection",
+        { method: "DELETE" },
+      );
+      applySettings(next);
+      setRepoCount(null);
+      setMessage("GitHub connector disconnected.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to disconnect GitHub connector."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">GitHub</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Connect private repositories with a local token or the managed Glide
+          GitHub connector.
+        </p>
+      </div>
+
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
+
+      <form className="flex flex-col gap-5" onSubmit={saveSettings}>
+        <div className="grid grid-cols-3 gap-2">
+          {(["none", "manual", "managed"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              disabled={!canEdit || isLoading || isSaving}
+              onClick={() => setMode(option)}
+              className={cn(
+                "rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                mode === option
+                  ? "border-foreground bg-secondary text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:bg-secondary/60",
+              )}
+            >
+              {option === "none"
+                ? "None"
+                : option === "manual"
+                  ? "Manual token"
+                  : "Managed connector"}
+            </button>
+          ))}
+        </div>
+
+        {mode === "manual" ? (
+          <div className="flex flex-col gap-3">
+            <Field
+              label={
+                settings?.manualTokenSet
+                  ? "GitHub token (saved, paste to replace)"
+                  : "GitHub token"
+              }
+              type="password"
+              value={manualToken}
+              disabled={!canEdit || isLoading || isSaving}
+              onChange={setManualToken}
+            />
+            <p className="text-xs text-muted-foreground">
+              Use a fine-grained token with repository metadata and contents
+              read access. The raw token is never returned after save.
+            </p>
+          </div>
+        ) : null}
+
+        {mode === "managed" ? (
+          <div className="flex flex-col gap-4">
+            <Field
+              label="Connector URL"
+              value={connectorUrl}
+              placeholder="https://github-connector.example.com"
+              disabled={!canEdit || isLoading || isSaving}
+              onChange={setConnectorUrl}
+            />
+            {settings?.connectorConnected ? (
+              <div className="rounded-md border border-border bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
+                Connected
+                {settings.githubAccount ? ` as ${settings.githubAccount}` : ""}
+                {settings.installationId
+                  ? ` (installation ${settings.installationId})`
+                  : ""}
+                .
+              </div>
+            ) : (
+              <div className="rounded-md border border-border bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
+                Not connected yet.
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void connectWithGithub()}
+                disabled={!canConnect || !canEdit || isLoading || isSaving}
+                className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Connect with GitHub
+              </button>
+              {settings?.connectorConnected ? (
+                <button
+                  type="button"
+                  onClick={() => void disconnectConnector()}
+                  disabled={!canConnect || isSaving}
+                  className="rounded-md border border-destructive/40 px-4 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Disconnect
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="text-xs text-muted-foreground">
+            {repoCount === null ? "Repository count unavailable." : `${repoCount} repositories visible.`}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void testConnection()}
+              disabled={isLoading || isTesting || mode === "none"}
+              className="rounded-md border border-border bg-background px-4 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isTesting ? "Testing..." : "Test"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void listRepositories()}
+              disabled={isLoading || isTesting || mode === "none"}
+              className="rounded-md border border-border bg-background px-4 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              List repos
+            </button>
+            <button
+              type="submit"
+              disabled={!canEdit || isLoading || isSaving}
+              className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSaving ? "Saving..." : "Save"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+  );
 }
 
 function DashboardDomainCard() {
