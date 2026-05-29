@@ -5,12 +5,14 @@ export type ProjectRecord = {
   name: string;
   kind: ProjectKind;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
   environmentVariables: string;
   port: number;
   domain: string;
+  webhookSecret: string;
   composeFile: string;
   templateSlug: string | null;
   createdAt: Date;
@@ -21,6 +23,8 @@ export type DeploymentRecord = {
   id: string;
   projectId: string;
   triggeredByUserId: string | null;
+  gitRef: string | null;
+  rollbackFromDeploymentId: string | null;
   status: DeploymentStatus;
   commitSha: string | null;
   imageTag: string | null;
@@ -30,6 +34,7 @@ export type DeploymentRecord = {
   resolvedCompose: string;
   logs: string;
   error: string | null;
+  cancellationRequestedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   finishedAt: Date | null;
@@ -39,6 +44,7 @@ export type CreateGitProjectInput = {
   kind: "git";
   name: string;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
@@ -64,6 +70,7 @@ export type CreateProjectInput =
 export type UpdateProjectInput = Partial<{
   name: string;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
@@ -85,6 +92,7 @@ export type DeploymentPatch = Partial<
     | "resolvedCompose"
     | "logs"
     | "error"
+    | "cancellationRequestedAt"
   >
 > & {
   finishedAt?: Date | null;

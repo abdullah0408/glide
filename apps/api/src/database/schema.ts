@@ -178,8 +178,16 @@ export async function ensureDatabaseSchema(): Promise<void> {
   await query(`
     ALTER TABLE "Project"
       ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'git',
+      ADD COLUMN IF NOT EXISTS branch text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "webhookSecret" text NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS "composeFile" text NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS "templateSlug" text;
+  `);
+
+  await query(`
+    UPDATE "Project"
+    SET "webhookSecret" = 'webhook_' || md5(random()::text || clock_timestamp()::text)
+    WHERE "webhookSecret" = '';
   `);
 
   await query(`
@@ -226,8 +234,11 @@ export async function ensureDatabaseSchema(): Promise<void> {
     ALTER TABLE "Deployment"
       ADD COLUMN IF NOT EXISTS "hostPort" integer,
       ADD COLUMN IF NOT EXISTS "triggeredByUserId" text,
+      ADD COLUMN IF NOT EXISTS "gitRef" text,
+      ADD COLUMN IF NOT EXISTS "rollbackFromDeploymentId" text,
       ADD COLUMN IF NOT EXISTS "hostPorts" text NOT NULL DEFAULT '[]',
-      ADD COLUMN IF NOT EXISTS "resolvedCompose" text NOT NULL DEFAULT '';
+      ADD COLUMN IF NOT EXISTS "resolvedCompose" text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "cancellationRequestedAt" timestamp(3);
   `);
 
   await query(`

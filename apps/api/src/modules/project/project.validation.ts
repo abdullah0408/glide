@@ -12,6 +12,7 @@ const DEFAULT_PORT = 3000;
 const GIT_URL_PATTERN =
   /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?|git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/;
 const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
+const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type GitValidationResult =
@@ -79,6 +80,32 @@ function normalizeRootDirectory(value: unknown): string {
   }
 
   return rootDirectory;
+}
+
+export function normalizeGitRef(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    return "";
+  }
+
+  const branch = normalizeText(value, "branch")
+    .replace(/^refs\/heads\//, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+
+  if (!branch) {
+    return "";
+  }
+
+  if (
+    branch.includes("..") ||
+    branch.includes("\\") ||
+    branch.startsWith("-") ||
+    !SAFE_GIT_REF_PATTERN.test(branch)
+  ) {
+    throw new Error("branch must be a safe Git branch, tag, or commit ref");
+  }
+
+  return branch;
 }
 
 function normalizeCommand(
@@ -176,6 +203,7 @@ export function validateCreateProject(
         kind: "git",
         name,
         repositoryUrl,
+        branch: normalizeGitRef(data.branch),
         rootDirectory: normalizeRootDirectory(data.rootDirectory),
         buildCommand: normalizeCommand(
           data.buildCommand,
@@ -279,6 +307,10 @@ export function validateUpdateProject(body: unknown): UpdateValidationResult {
       }
 
       input.repositoryUrl = repositoryUrl;
+    }
+
+    if (data.branch !== undefined) {
+      input.branch = normalizeGitRef(data.branch);
     }
 
     if (data.rootDirectory !== undefined) {

@@ -24,6 +24,18 @@ function jobWasClosed(error: unknown): boolean {
   );
 }
 
+class DeploymentCancelledError extends Error {
+  constructor() {
+    super("Deployment canceled");
+  }
+}
+
+async function throwIfCancelled(jobId: string): Promise<void> {
+  if (await apiClient.isJobCancelled(jobId)) {
+    throw new DeploymentCancelledError();
+  }
+}
+
 function statusPayload(input: JobStatusPayload): JobStatusPayload {
   const payload: JobStatusPayload = {
     status: input.status,
@@ -67,10 +79,12 @@ function statusPayload(input: JobStatusPayload): JobStatusPayload {
 async function runGitDeployment(job: GitJobManifest): Promise<void> {
   const writeLog = (chunk: string) => apiClient.appendJobLog(job.id, chunk);
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(job.id, { status: "cloning" });
 
   const clone = await dockerDeploymentService.cloneRepository(job, writeLog);
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(
     job.id,
     statusPayload({
@@ -85,6 +99,7 @@ async function runGitDeployment(job: GitJobManifest): Promise<void> {
     writeLog,
   );
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(
     job.id,
     statusPayload({
@@ -99,6 +114,7 @@ async function runGitDeployment(job: GitJobManifest): Promise<void> {
     writeLog,
   );
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(
     job.id,
     statusPayload({
@@ -118,6 +134,7 @@ async function runGitDeployment(job: GitJobManifest): Promise<void> {
 async function runComposeDeployment(job: ComposeJobManifest): Promise<void> {
   const writeLog = (chunk: string) => apiClient.appendJobLog(job.id, chunk);
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(job.id, { status: "deploying" });
 
   const result = await composeDeploymentService.runDeployment(
@@ -126,6 +143,7 @@ async function runComposeDeployment(job: ComposeJobManifest): Promise<void> {
     env.deploymentHostPortStart,
   );
 
+  await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(
     job.id,
     statusPayload({
@@ -167,6 +185,42 @@ export async function runVerifiedJob(jobId: string): Promise<void> {
     job = await apiClient.fetchJobManifest(jobId);
     await runDeployment(job);
   } catch (error) {
+    if (
+      error instanceof ApiClientError &&
+      error.status === 409 &&
+      (await apiClient.isJobCancelled(jobId).catch(() => false))
+    ) {
+      logger.info("job was canceled before worker started", { jobId });
+      return;
+    }
+
+    if (error instanceof DeploymentCancelledError) {
+      await apiClient
+        .appendJobLog(jobId, "\nDeployment canceled\n")
+        .catch((logError) => {
+          logger.warn("failed to report deployment cancellation log", {
+            jobId,
+            error: logError,
+          });
+        });
+      await apiClient
+        .updateJobStatus(
+          jobId,
+          statusPayload({
+            status: "stopped",
+            error: "Deployment canceled",
+            finished: true,
+          }),
+        )
+        .catch((statusError) => {
+          logger.warn("failed to report deployment cancellation status", {
+            jobId,
+            error: statusError,
+          });
+        });
+      return;
+    }
+
     const message = errorMessage(error);
     logger.error("deployment failed", { jobId, error });
 

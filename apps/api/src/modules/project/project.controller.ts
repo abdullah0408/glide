@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
 import { env } from "../../config/env.js";
 import { sendSuccess } from "../../utils/api-response.js";
@@ -9,6 +10,7 @@ import { projectAnalyticsService } from "./project-analytics.service.js";
 import { validateDetectFrameworkRequest } from "./project-detection.validation.js";
 import { projectService } from "./project.service.js";
 import {
+  normalizeGitRef,
   validateCreateProject,
   validateUpdateProject,
 } from "./project.validation.js";
@@ -20,11 +22,80 @@ type ProjectController = {
   getOne: RequestHandler;
   update: RequestHandler;
   deploy: RequestHandler;
+  rollback: RequestHandler;
+  cancelDeployment: RequestHandler;
+  webhook: RequestHandler;
   getDeployments: RequestHandler;
   getDeployment: RequestHandler;
   getAnalytics: RequestHandler;
   remove: RequestHandler;
 };
+
+function readGitRef(body: unknown): string | null {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const value = (body as Record<string, unknown>).branch;
+  return value === undefined ? null : normalizeGitRef(value) || null;
+}
+
+function readSourceDeploymentId(body: unknown): string | null {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const value = (body as Record<string, unknown>).deploymentId;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function safeEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left);
+  const rightBytes = Buffer.from(right);
+  return (
+    leftBytes.length === rightBytes.length &&
+    timingSafeEqual(leftBytes, rightBytes)
+  );
+}
+
+function verifyWebhookSignature(
+  secret: string,
+  body: unknown,
+  header: string | undefined,
+  fallbackSecret: string | undefined,
+): boolean {
+  if (fallbackSecret && safeEqual(secret, fallbackSecret)) {
+    return true;
+  }
+
+  if (!secret || !header?.startsWith("sha256=")) {
+    return false;
+  }
+
+  const rawBody = JSON.stringify(body ?? {});
+  const expected = `sha256=${createHmac("sha256", secret)
+    .update(rawBody)
+    .digest("hex")}`;
+
+  return safeEqual(expected, header);
+}
+
+function branchFromGithubPayload(body: unknown): string | null {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const ref = (body as Record<string, unknown>).ref;
+  if (typeof ref !== "string") {
+    return null;
+  }
+
+  if (!ref.startsWith("refs/heads/")) {
+    return null;
+  }
+
+  return normalizeGitRef(ref);
+}
 
 export const projectController: ProjectController = {
   detectFramework: async (request, response, next) => {
@@ -177,7 +248,20 @@ export const projectController: ProjectController = {
         return;
       }
 
-      const deployment = await projectService.deployProject(id, actor);
+      let gitRef: string | null = null;
+
+      try {
+        gitRef = readGitRef(request.body);
+      } catch (error) {
+        response.status(400).json({
+          error: error instanceof Error ? error.message : "Invalid branch",
+        });
+        return;
+      }
+
+      const deployment = await projectService.deployProject(id, actor, {
+        gitRef,
+      });
 
       if (!deployment) {
         response.status(404).json({ error: "Project not found" });
@@ -185,6 +269,134 @@ export const projectController: ProjectController = {
       }
 
       sendSuccess(response, deployment, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  rollback: async (request, response, next) => {
+    try {
+      const actor = request.auth?.user;
+      const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const result = await projectService.rollbackProject(
+        id,
+        readSourceDeploymentId(request.body),
+        actor,
+      );
+
+      if (!result.ok) {
+        const messages = {
+          project_not_found: "Project not found",
+          source_not_found: "Rollback source deployment not found",
+          source_not_running: "Rollback source must be a running deployment with a commit",
+          unsupported_project_kind: "Rollback is only supported for Git projects",
+        };
+        response
+          .status(result.reason === "project_not_found" ? 404 : 400)
+          .json({ error: messages[result.reason] });
+        return;
+      }
+
+      sendSuccess(response, result.deployment, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  cancelDeployment: async (request, response, next) => {
+    try {
+      const { id, deploymentId } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      if (!deploymentId) {
+        response.status(400).json({ error: "deploymentId is required" });
+        return;
+      }
+
+      const result = await projectService.cancelDeployment(id, deploymentId);
+
+      if (!result.ok) {
+        response
+          .status(result.reason === "deployment_not_found" ? 404 : 409)
+          .json({
+            error:
+              result.reason === "deployment_not_found"
+                ? "Deployment not found"
+                : "Deployment cannot be canceled",
+          });
+        return;
+      }
+
+      sendSuccess(response, result.deployment);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  webhook: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const project = await projectService.getProjectById(id);
+
+      if (!project) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      if (
+        !verifyWebhookSignature(
+          project.webhookSecret,
+          request.body,
+          request.header("X-Hub-Signature-256") ?? undefined,
+          request.header("X-Glide-Webhook-Secret") ??
+            (typeof request.query.secret === "string"
+              ? request.query.secret
+              : undefined),
+        )
+      ) {
+        response.status(401).json({ error: "Invalid webhook signature" });
+        return;
+      }
+
+      const branch = branchFromGithubPayload(request.body);
+
+      if (project.branch && branch && branch !== project.branch) {
+        sendSuccess(response, { accepted: false, reason: "branch_ignored" });
+        return;
+      }
+
+      const deployment = await projectService.deployProjectFromWebhook(
+        id,
+        branch,
+      );
+
+      if (!deployment) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, { accepted: true, deployment }, 202);
     } catch (error) {
       next(error);
     }

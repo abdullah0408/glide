@@ -15,6 +15,8 @@ export type DeploymentStatus = (typeof DEPLOYMENT_STATUSES)[number];
 export type Deployment = {
   id: string;
   projectId: string;
+  gitRef: string | null;
+  rollbackFromDeploymentId: string | null;
   status: DeploymentStatus;
   commitSha: string | null;
   imageTag: string | null;
@@ -25,6 +27,7 @@ export type Deployment = {
   url: string | null;
   logs: string;
   error: string | null;
+  cancellationRequestedAt: string | null;
   createdAt: string;
   updatedAt: string;
   finishedAt: string | null;
@@ -34,6 +37,8 @@ export type ProjectDeploymentSummary = Pick<
   Deployment,
   | "id"
   | "status"
+  | "gitRef"
+  | "rollbackFromDeploymentId"
   | "commitSha"
   | "imageTag"
   | "containerName"
@@ -41,6 +46,7 @@ export type ProjectDeploymentSummary = Pick<
   | "hostPorts"
   | "url"
   | "error"
+  | "cancellationRequestedAt"
   | "createdAt"
   | "updatedAt"
   | "finishedAt"
@@ -51,12 +57,14 @@ export type Project = {
   name: string;
   kind: ProjectKind;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
   environmentVariables: string;
   port: number;
   domain: string;
+  webhookSecret: string;
   composeFile: string;
   templateSlug: string | null;
   url: string;

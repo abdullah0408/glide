@@ -10,6 +10,7 @@ type WorkerController = {
   getJobManifest: RequestHandler;
   updateJobStatus: RequestHandler;
   appendJobLogs: RequestHandler;
+  getCancellation: RequestHandler;
 };
 
 function errorStatus(error: unknown): number {
@@ -213,6 +214,28 @@ export const workerController: WorkerController = {
       }
 
       sendSuccess(response, { accepted: true });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getCancellation: async (request, response, next) => {
+    try {
+      const { jobId } = request.params;
+
+      if (!jobId) {
+        response.status(400).json({ error: "jobId is required" });
+        return;
+      }
+
+      const cancelled = await workerService.isJobCancelled(jobId);
+
+      if (cancelled === null) {
+        response.status(404).json({ error: "Job not found" });
+        return;
+      }
+
+      sendSuccess(response, { cancelled });
     } catch (error) {
       next(error);
     }

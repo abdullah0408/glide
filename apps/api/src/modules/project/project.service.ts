@@ -130,6 +130,8 @@ function toDeploymentSummary(
   return {
     id: deployment.id,
     status: deployment.status,
+    gitRef: deployment.gitRef,
+    rollbackFromDeploymentId: deployment.rollbackFromDeploymentId,
     commitSha: deployment.commitSha,
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
@@ -137,6 +139,8 @@ function toDeploymentSummary(
     hostPorts: deployment.hostPorts,
     url: localhostUrl(deployment.hostPort),
     error: deployment.error,
+    cancellationRequestedAt:
+      deployment.cancellationRequestedAt?.toISOString() ?? null,
     createdAt: deployment.createdAt.toISOString(),
     updatedAt: deployment.updatedAt.toISOString(),
     finishedAt: deployment.finishedAt?.toISOString() ?? null,
@@ -148,6 +152,8 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     id: deployment.id,
     projectId: deployment.projectId,
     status: deployment.status,
+    gitRef: deployment.gitRef,
+    rollbackFromDeploymentId: deployment.rollbackFromDeploymentId,
     commitSha: deployment.commitSha,
     imageTag: deployment.imageTag,
     containerName: deployment.containerName,
@@ -157,6 +163,8 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     url: localhostUrl(deployment.hostPort),
     logs: deployment.logs,
     error: deployment.error,
+    cancellationRequestedAt:
+      deployment.cancellationRequestedAt?.toISOString() ?? null,
     createdAt: deployment.createdAt.toISOString(),
     updatedAt: deployment.updatedAt.toISOString(),
     finishedAt: deployment.finishedAt?.toISOString() ?? null,
@@ -172,12 +180,14 @@ function toProjectResponse(
     name: project.name,
     kind: project.kind,
     repositoryUrl: project.repositoryUrl,
+    branch: project.branch,
     rootDirectory: project.rootDirectory,
     buildCommand: project.buildCommand,
     startCommand: project.startCommand,
     environmentVariables: project.environmentVariables,
     port: project.port,
     domain: project.domain,
+    webhookSecret: project.webhookSecret,
     composeFile: project.composeFile,
     templateSlug: project.templateSlug,
     url: caddyUrl(project.domain),
@@ -195,6 +205,21 @@ type UpdateProjectResult =
   | {
       ok: false;
       reason: "project_not_found" | "domain_exists";
+    };
+
+type CancelDeploymentResult =
+  | { ok: true; deployment: Deployment }
+  | { ok: false; reason: "deployment_not_found" | "not_cancelable" };
+
+type RollbackDeploymentResult =
+  | { ok: true; deployment: Deployment }
+  | {
+      ok: false;
+      reason:
+        | "project_not_found"
+        | "source_not_found"
+        | "source_not_running"
+        | "unsupported_project_kind";
     };
 
 async function failDeployment(
@@ -250,6 +275,9 @@ export const projectService = {
     const deployment = await projectRepository.createDeployment(
       project.id,
       actor.id,
+      {
+        gitRef: input.kind === "git" ? input.branch || null : null,
+      },
     );
     this.startDeployment(deployment);
 
@@ -314,6 +342,7 @@ export const projectService = {
   async deployProject(
     projectId: string,
     actor: User,
+    options: { gitRef?: string | null } = {},
   ): Promise<Deployment | null> {
     const project = await projectRepository.findProjectById(projectId);
 
@@ -324,10 +353,117 @@ export const projectService = {
     const deployment = await projectRepository.createDeployment(
       project.id,
       actor.id,
+      {
+        gitRef:
+          project.kind === "git"
+            ? (options.gitRef ?? project.branch) || null
+            : null,
+      },
     );
     this.startDeployment(deployment);
 
     return toDeploymentResponse(deployment);
+  },
+
+  async deployProjectFromWebhook(
+    projectId: string,
+    gitRef: string | null,
+  ): Promise<Deployment | null> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return null;
+    }
+
+    const deployment = await projectRepository.createDeployment(project.id, null, {
+      gitRef: project.kind === "git" ? (gitRef ?? project.branch) || null : null,
+    });
+    this.startDeployment(deployment);
+
+    return toDeploymentResponse(deployment);
+  },
+
+  async rollbackProject(
+    projectId: string,
+    sourceDeploymentId: string | null,
+    actor: User,
+  ): Promise<RollbackDeploymentResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    if (project.kind !== "git") {
+      return { ok: false, reason: "unsupported_project_kind" };
+    }
+
+    const source = sourceDeploymentId
+      ? await projectRepository.findDeploymentByIdAndProject(
+          sourceDeploymentId,
+          project.id,
+        )
+      : await projectRepository.findLatestRunningDeployment(project.id);
+
+    if (!source) {
+      return { ok: false, reason: "source_not_found" };
+    }
+
+    if (source.status !== "running" || !source.commitSha) {
+      return { ok: false, reason: "source_not_running" };
+    }
+
+    const deployment = await projectRepository.createDeployment(
+      project.id,
+      actor.id,
+      {
+        gitRef: source.commitSha,
+        rollbackFromDeploymentId: source.id,
+      },
+    );
+    await projectRepository.appendDeploymentLogs(
+      deployment.id,
+      `Rollback queued from deployment ${source.id} at commit ${source.commitSha}\n`,
+    );
+    this.startDeployment(deployment);
+
+    return { ok: true, deployment: toDeploymentResponse(deployment) };
+  },
+
+  async cancelDeployment(
+    projectId: string,
+    deploymentId: string,
+  ): Promise<CancelDeploymentResult> {
+    const deployment = await projectRepository.findDeploymentByIdAndProject(
+      deploymentId,
+      projectId,
+    );
+
+    if (!deployment) {
+      return { ok: false, reason: "deployment_not_found" };
+    }
+
+    if (["running", "failed", "stopped"].includes(deployment.status)) {
+      return { ok: false, reason: "not_cancelable" };
+    }
+
+    const now = new Date();
+    await projectRepository.appendDeploymentLogs(
+      deployment.id,
+      "\nCancellation requested by user\n",
+    );
+    const updated = await projectRepository.updateDeployment(deployment.id, {
+      cancellationRequestedAt: now,
+      ...(deployment.status === "queued"
+        ? {
+            status: "stopped",
+            error: "Deployment canceled before worker started",
+            finishedAt: now,
+          }
+        : {}),
+    });
+
+    return { ok: true, deployment: toDeploymentResponse(updated) };
   },
 
   async deleteProject(
@@ -422,10 +558,24 @@ export const projectService = {
   },
 
   async dispatchDeployment(deployment: DeploymentRecord): Promise<void> {
+    const current = await projectRepository.findDeploymentById(deployment.id);
+
+    if (!current || current.status !== "queued" || current.cancellationRequestedAt) {
+      return;
+    }
+
     await projectRepository.appendDeploymentLogs(
       deployment.id,
       `Queued deployment ${deployment.id} for worker ${env.workerId}\n`,
     );
     await workerClient.sendRunJobRequest(deployment.id);
+  },
+
+  async recoverQueuedDeployments(): Promise<void> {
+    const deployments = await projectRepository.findRecoverableQueuedDeployments();
+
+    for (const deployment of deployments) {
+      this.startDeployment(deployment);
+    }
   },
 };

@@ -108,6 +108,11 @@ function cloneScript(): string {
     installGitScript(),
     `rm -rf "${appMountPath}" "${workspaceMountPath}/commit-sha"`,
     `git clone --depth 1 "$GIT_REPOSITORY_URL" "${appMountPath}"`,
+    `if [ -n "\${GIT_REF:-}" ]; then`,
+    `  echo "Checking out Git ref $GIT_REF"`,
+    `  git -C "${appMountPath}" fetch --depth 1 origin "$GIT_REF" || true`,
+    `  git -C "${appMountPath}" checkout --detach "$GIT_REF" || git -C "${appMountPath}" checkout "$GIT_REF"`,
+    `fi`,
     `git -C "${appMountPath}" rev-parse HEAD | tee "${workspaceMountPath}/commit-sha"`,
   ].join("\n");
 }
@@ -458,6 +463,8 @@ export const dockerDeploymentService = {
         `${volumeName}:${workspaceMountPath}`,
         "-e",
         "GIT_REPOSITORY_URL",
+        "-e",
+        "GIT_REF",
         env.deploymentNodeImage,
         "sh",
         "-lc",
@@ -468,6 +475,7 @@ export const dockerDeploymentService = {
         title: `docker run ${env.deploymentNodeImage} clone ${job.repositoryUrl}`,
         env: {
           GIT_REPOSITORY_URL: repositoryUrl,
+          GIT_REF: job.gitRef ?? "",
         },
       },
     );

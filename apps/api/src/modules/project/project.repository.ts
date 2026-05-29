@@ -49,12 +49,14 @@ const projectSelect = `
     name,
     kind,
     "repositoryUrl",
+    branch,
     "rootDirectory",
     "buildCommand",
     "startCommand",
     "environmentVariables",
     port,
     domain,
+    "webhookSecret",
     "composeFile",
     "templateSlug",
     "createdAt",
@@ -67,6 +69,8 @@ const deploymentSelect = `
     id,
     "projectId",
     "triggeredByUserId",
+    "gitRef",
+    "rollbackFromDeploymentId",
     status,
     "commitSha",
     "imageTag",
@@ -76,6 +80,7 @@ const deploymentSelect = `
     "resolvedCompose",
     logs,
     error,
+    "cancellationRequestedAt",
     "createdAt",
     "updatedAt",
     "finishedAt"
@@ -88,12 +93,14 @@ const projectReturning = `
     name,
     kind,
     "repositoryUrl",
+    branch,
     "rootDirectory",
     "buildCommand",
     "startCommand",
     "environmentVariables",
     port,
     domain,
+    "webhookSecret",
     "composeFile",
     "templateSlug",
     "createdAt",
@@ -105,6 +112,8 @@ const deploymentReturning = `
     id,
     "projectId",
     "triggeredByUserId",
+    "gitRef",
+    "rollbackFromDeploymentId",
     status,
     "commitSha",
     "imageTag",
@@ -114,6 +123,7 @@ const deploymentReturning = `
     "resolvedCompose",
     logs,
     error,
+    "cancellationRequestedAt",
     "createdAt",
     "updatedAt",
     "finishedAt"
@@ -126,6 +136,7 @@ export const projectRepository = {
       input.kind === "git"
         ? {
             repositoryUrl: input.repositoryUrl,
+            branch: input.branch,
             rootDirectory: input.rootDirectory,
             buildCommand: input.buildCommand,
             startCommand: input.startCommand,
@@ -134,6 +145,7 @@ export const projectRepository = {
           }
         : {
             repositoryUrl: "",
+            branch: "",
             rootDirectory: ".",
             buildCommand: "",
             startCommand: "",
@@ -148,18 +160,20 @@ export const projectRepository = {
           name,
           kind,
           "repositoryUrl",
+          branch,
           "rootDirectory",
           "buildCommand",
           "startCommand",
           "environmentVariables",
           port,
           domain,
+          "webhookSecret",
           "composeFile",
           "templateSlug",
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
         ${projectReturning}
       `,
       [
@@ -167,12 +181,14 @@ export const projectRepository = {
         input.name,
         input.kind,
         baseValues.repositoryUrl,
+        baseValues.branch,
         baseValues.rootDirectory,
         baseValues.buildCommand,
         baseValues.startCommand,
         input.environmentVariables,
         input.port,
         input.domain,
+        createId("webhook"),
         baseValues.composeFile,
         baseValues.templateSlug,
       ],
@@ -228,6 +244,10 @@ export const projectRepository = {
   async createDeployment(
     projectId: string,
     triggeredByUserId: string | null,
+    options: {
+      gitRef?: string | null;
+      rollbackFromDeploymentId?: string | null;
+    } = {},
   ): Promise<DeploymentRecord> {
     const id = createId("deployment");
     const rows = await query<RawDeploymentRow>(
@@ -236,15 +256,23 @@ export const projectRepository = {
           id,
           "projectId",
           "triggeredByUserId",
+          "gitRef",
+          "rollbackFromDeploymentId",
           status,
           logs,
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, 'queued'::"DeploymentStatus", '', NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, 'queued'::"DeploymentStatus", '', NOW(), NOW())
         ${deploymentReturning}
       `,
-      [id, projectId, triggeredByUserId],
+      [
+        id,
+        projectId,
+        triggeredByUserId,
+        options.gitRef ?? null,
+        options.rollbackFromDeploymentId ?? null,
+      ],
     );
 
     return mapDeployment(rows[0] as RawDeploymentRow);
@@ -330,6 +358,8 @@ export const projectRepository = {
         id,
         "projectId",
         "triggeredByUserId",
+        "gitRef",
+        "rollbackFromDeploymentId",
         status,
         "commitSha",
         "imageTag",
@@ -339,6 +369,7 @@ export const projectRepository = {
         "resolvedCompose",
         logs,
         error,
+        "cancellationRequestedAt",
         "createdAt",
         "updatedAt",
         "finishedAt"
@@ -370,6 +401,10 @@ export const projectRepository = {
 
     if (input.repositoryUrl !== undefined) {
       addAssignment('"repositoryUrl"', input.repositoryUrl);
+    }
+
+    if (input.branch !== undefined) {
+      addAssignment("branch", input.branch);
     }
 
     if (input.rootDirectory !== undefined) {
@@ -443,6 +478,10 @@ export const projectRepository = {
             WHEN $12::boolean THEN $13::timestamp
             ELSE "finishedAt"
           END,
+          "cancellationRequestedAt" = CASE
+            WHEN $14::boolean THEN $15::timestamp
+            ELSE "cancellationRequestedAt"
+          END,
           "updatedAt" = NOW()
         WHERE id = $1
         ${deploymentReturning}
@@ -461,10 +500,63 @@ export const projectRepository = {
         patch.error ?? null,
         Object.hasOwn(patch, "finishedAt"),
         patch.finishedAt ?? null,
+        Object.hasOwn(patch, "cancellationRequestedAt"),
+        patch.cancellationRequestedAt ?? null,
       ],
     );
 
     return mapDeployment(rows[0] as RawDeploymentRow);
+  },
+
+  async findRecoverableQueuedDeployments(): Promise<DeploymentRecord[]> {
+    const rows = await query<RawDeploymentRow>(`
+      ${deploymentSelect}
+      WHERE status = 'queued'::"DeploymentStatus"
+        AND "finishedAt" IS NULL
+        AND "cancellationRequestedAt" IS NULL
+      ORDER BY "createdAt" ASC
+    `);
+
+    return rows.map(mapDeployment);
+  },
+
+  async findActiveDeploymentByProject(
+    projectId: string,
+  ): Promise<DeploymentRecord | null> {
+    const rows = await query<RawDeploymentRow>(
+      `
+        ${deploymentSelect}
+        WHERE "projectId" = $1
+          AND status IN (
+            'queued'::"DeploymentStatus",
+            'cloning'::"DeploymentStatus",
+            'building'::"DeploymentStatus",
+            'deploying'::"DeploymentStatus"
+          )
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      `,
+      [projectId],
+    );
+
+    return rows[0] ? mapDeployment(rows[0]) : null;
+  },
+
+  async findLatestRunningDeployment(
+    projectId: string,
+  ): Promise<DeploymentRecord | null> {
+    const rows = await query<RawDeploymentRow>(
+      `
+        ${deploymentSelect}
+        WHERE "projectId" = $1
+          AND status = 'running'::"DeploymentStatus"
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      `,
+      [projectId],
+    );
+
+    return rows[0] ? mapDeployment(rows[0]) : null;
   },
 
   async appendDeploymentLogs(id: string, chunk: string): Promise<void> {

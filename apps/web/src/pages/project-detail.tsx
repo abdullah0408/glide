@@ -38,6 +38,7 @@ import {
 type ProjectFormState = {
   name: string;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
@@ -70,6 +71,7 @@ export function ProjectDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeploying, setIsDeploying] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [busyDeploymentId, setBusyDeploymentId] = useState<string | null>(null);
   const [showEdit, setShowEdit] = useState(false);
   const canDeployProject = hasPermission("projects:deploy");
   const canEditProject = hasPermission("projects:edit");
@@ -195,6 +197,52 @@ export function ProjectDetailPage() {
     }
   }
 
+  async function cancelDeployment(deployment: Deployment) {
+    if (!id || busyDeploymentId || !canDeployProject) {
+      return;
+    }
+
+    setBusyDeploymentId(deployment.id);
+    setError(null);
+
+    try {
+      await apiFetch<Deployment>(
+        `/projects/${id}/deployments/${deployment.id}/cancel`,
+        { method: "POST" },
+      );
+      await loadData();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to cancel deployment."));
+    } finally {
+      setBusyDeploymentId(null);
+    }
+  }
+
+  async function rollbackDeployment(deployment: Deployment) {
+    if (!id || isDeploying || !canDeployProject) {
+      return;
+    }
+
+    setIsDeploying(true);
+    setError(null);
+
+    try {
+      const nextDeployment = await apiFetch<Deployment>(
+        `/projects/${id}/deployments/rollback`,
+        {
+          method: "POST",
+          body: JSON.stringify({ deploymentId: deployment.id }),
+        },
+      );
+      setActiveDeploymentId(nextDeployment.id);
+      await loadData();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to rollback deployment."));
+    } finally {
+      setIsDeploying(false);
+    }
+  }
+
   if (isLoading) {
     return <LoadingState />;
   }
@@ -284,7 +332,12 @@ export function ProjectDetailPage() {
             <>
               <DeploymentHistory
                 activeDeploymentId={activeDeploymentId}
+                busyDeploymentId={busyDeploymentId}
+                canDeploy={canDeployProject}
                 deployments={deployments}
+                projectKind={project.kind}
+                onCancel={(deployment) => void cancelDeployment(deployment)}
+                onRollback={(deployment) => void rollbackDeployment(deployment)}
                 onSelect={setActiveDeploymentId}
               />
               <ProjectAnalytics entries={analytics} />
@@ -315,6 +368,11 @@ export function ProjectDetailPage() {
 }
 
 function ProjectSettings({ project }: { project: Project }) {
+  const webhookUrl =
+    typeof window === "undefined"
+      ? `/api/projects/${project.id}/webhooks/github`
+      : `${window.location.origin}/api/projects/${project.id}/webhooks/github`;
+
   return (
     <section className="rounded-md border border-border bg-background p-5">
       <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
@@ -322,11 +380,14 @@ function ProjectSettings({ project }: { project: Project }) {
       </h2>
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field label="Repository" value={project.repositoryUrl} />
+        <Field label="Branch/ref" value={project.branch || "default branch"} />
         <Field label="Root directory" value={project.rootDirectory} />
         <Field label="Build command" value={project.buildCommand} />
         <Field label="Start command" value={project.startCommand} />
         <Field label="Container port" value={String(project.port)} />
         <Field label="Domain" value={project.domain} />
+        <Field label="Webhook URL" value={webhookUrl} />
+        <Field label="Webhook secret" value={project.webhookSecret} />
       </div>
       {project.environmentVariables ? (
         <div className="mt-4">
@@ -344,11 +405,21 @@ function ProjectSettings({ project }: { project: Project }) {
 
 function DeploymentHistory({
   activeDeploymentId,
+  busyDeploymentId,
+  canDeploy,
   deployments,
+  projectKind,
+  onCancel,
+  onRollback,
   onSelect,
 }: {
   activeDeploymentId: string | null;
+  busyDeploymentId: string | null;
+  canDeploy: boolean;
   deployments: Deployment[];
+  projectKind: string;
+  onCancel: (deployment: Deployment) => void;
+  onRollback: (deployment: Deployment) => void;
   onSelect: (id: string) => void;
 }) {
   return (
@@ -378,6 +449,8 @@ function DeploymentHistory({
                 <Th>Commit</Th>
                 <Th>Status</Th>
                 <Th>Runtime</Th>
+                <Th>Ref</Th>
+                <Th align="right">Actions</Th>
                 <Th align="right">Updated</Th>
               </tr>
             </thead>
@@ -406,6 +479,40 @@ function DeploymentHistory({
                   <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
                     {deployment.hostPort ? `:${deployment.hostPort}` : "pending"}
                   </td>
+                  <td className="max-w-32 truncate px-4 py-2 font-mono text-xs text-muted-foreground">
+                    {deployment.gitRef ?? "default"}
+                  </td>
+                  <td
+                    className="px-4 py-2 text-right"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      {canDeploy && isCancelable(deployment) ? (
+                        <button
+                          type="button"
+                          onClick={() => onCancel(deployment)}
+                          disabled={busyDeploymentId === deployment.id}
+                          className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {busyDeploymentId === deployment.id
+                            ? "Canceling"
+                            : "Cancel"}
+                        </button>
+                      ) : null}
+                      {canDeploy &&
+                      projectKind === "git" &&
+                      deployment.status === "running" &&
+                      deployment.commitSha ? (
+                        <button
+                          type="button"
+                          onClick={() => onRollback(deployment)}
+                          className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        >
+                          Rollback
+                        </button>
+                      ) : null}
+                    </div>
+                  </td>
                   <td className="px-4 py-2 text-right font-mono text-xs text-muted-foreground">
                     {formatRelativeTime(deployment.updatedAt)}
                   </td>
@@ -416,6 +523,13 @@ function DeploymentHistory({
         </div>
       )}
     </section>
+  );
+}
+
+function isCancelable(deployment: Deployment): boolean {
+  return (
+    !deployment.cancellationRequestedAt &&
+    ["queued", "cloning", "building", "deploying"].includes(deployment.status)
   );
 }
 
@@ -677,6 +791,7 @@ function EditProjectDialog({
   const [form, setForm] = useState<ProjectFormState>(() => ({
     name: project.name,
     repositoryUrl: project.repositoryUrl,
+    branch: project.branch,
     rootDirectory: project.rootDirectory,
     buildCommand: project.buildCommand,
     startCommand: project.startCommand,
@@ -777,6 +892,12 @@ function EditProjectDialog({
             }
           />
           <FormField
+            label="Branch or ref"
+            value={form.branch}
+            onChange={(event) => updateField("branch", event.target.value)}
+            placeholder="main"
+          />
+          <FormField
             label="Domain"
             value={form.domain}
             onChange={(event) => updateField("domain", event.target.value)}
@@ -873,6 +994,7 @@ function projectPayload(form: ProjectFormState): Record<string, unknown> {
   return {
     name: form.name.trim(),
     repositoryUrl: form.repositoryUrl.trim(),
+    branch: form.branch.trim(),
     rootDirectory: form.rootDirectory.trim() || ".",
     buildCommand: form.buildCommand.trim(),
     startCommand: form.startCommand.trim(),

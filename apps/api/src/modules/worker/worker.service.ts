@@ -19,6 +19,7 @@ export type WorkerJobManifest =
       projectId: string;
       kind: "git";
       repositoryUrl: string;
+      gitRef: string | null;
       rootDirectory: string;
       buildCommand: string;
       startCommand: string;
@@ -106,6 +107,7 @@ export const workerService = {
       projectId: project.id,
       kind: "git",
       repositoryUrl: project.repositoryUrl,
+      gitRef: (deployment.gitRef ?? project.branch) || null,
       rootDirectory: project.rootDirectory,
       buildCommand: project.buildCommand,
       startCommand: project.startCommand,
@@ -190,5 +192,17 @@ export const workerService = {
 
     await projectRepository.appendDeploymentLogs(jobId, chunk);
     return true;
+  },
+
+  async isJobCancelled(jobId: string): Promise<boolean | null> {
+    const deployment = await projectRepository.findDeploymentById(jobId);
+
+    if (!deployment) {
+      return null;
+    }
+
+    return Boolean(
+      deployment.cancellationRequestedAt || deployment.status === "stopped",
+    );
   },
 };

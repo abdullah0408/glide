@@ -16,6 +16,7 @@ export type GitJobManifest = {
   projectId: string;
   kind: "git";
   repositoryUrl: string;
+  gitRef: string | null;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
@@ -129,5 +130,12 @@ export const apiClient = {
         body: JSON.stringify({ chunk }),
       },
     );
+  },
+
+  async isJobCancelled(jobId: string): Promise<boolean> {
+    const result = await requestApi<{ cancelled: boolean }>(
+      `/jobs/${encodeURIComponent(jobId)}/cancellation`,
+    );
+    return result.cancelled;
   },
 };

@@ -20,7 +20,7 @@ app.use(corsMiddleware);
 app.options("*", (_request, response) => {
   response.sendStatus(204);
 });
-app.use(express.json({ limit: "32kb" }));
+app.use(express.json({ limit: "256kb" }));
 app.use(requestLoggerMiddleware);
 
 app.use("/api", routes);

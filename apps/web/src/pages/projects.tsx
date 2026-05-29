@@ -37,6 +37,7 @@ import {
 type ProjectFormState = {
   name: string;
   repositoryUrl: string;
+  branch: string;
   rootDirectory: string;
   buildCommand: string;
   startCommand: string;
@@ -65,6 +66,7 @@ type GithubSettingsSummary = {
 const emptyForm: ProjectFormState = {
   name: "",
   repositoryUrl: "",
+  branch: "",
   rootDirectory: "",
   buildCommand: "",
   startCommand: "",
@@ -639,6 +641,13 @@ function CreateProjectDialog({
             placeholder="."
           />
           <FormField
+            label="Branch or ref"
+            value={form.branch}
+            onChange={(event) => updateField("branch", event.target.value)}
+            placeholder="main"
+            hint="Optional. Empty deploys the repository default branch."
+          />
+          <FormField
             label="Build command"
             value={form.buildCommand}
             onChange={(event) => updateField("buildCommand", event.target.value)}
@@ -915,6 +924,10 @@ function projectPayload(form: ProjectFormState): Record<string, unknown> {
 
   if (form.rootDirectory.trim()) {
     payload.rootDirectory = form.rootDirectory.trim();
+  }
+
+  if (form.branch.trim()) {
+    payload.branch = form.branch.trim();
   }
 
   if (form.buildCommand.trim()) {

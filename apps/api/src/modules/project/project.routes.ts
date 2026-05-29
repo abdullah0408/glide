@@ -5,6 +5,8 @@ import { projectController } from "./project.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
 
+projectRoutes.post("/:id/webhooks/github", projectController.webhook);
+
 projectRoutes.use(requireAuth);
 
 projectRoutes.post(
@@ -42,10 +44,20 @@ projectRoutes.post(
   requirePermission("projects:deploy"),
   projectController.deploy,
 );
+projectRoutes.post(
+  "/:id/deployments/rollback",
+  requirePermission("projects:deploy"),
+  projectController.rollback,
+);
 projectRoutes.get(
   "/:id/deployments",
   requirePermission("logs:view"),
   projectController.getDeployments,
+);
+projectRoutes.post(
+  "/:id/deployments/:deploymentId/cancel",
+  requirePermission("projects:deploy"),
+  projectController.cancelDeployment,
 );
 projectRoutes.get(
   "/:id/deployments/:deploymentId",
