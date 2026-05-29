@@ -43,6 +43,7 @@ It polls projects, domains, and deployment logs every second. The current UI sup
 - Assigning multiple custom domains to one project, detaching domains from projects, retrying domain provisioning, and deleting domains.
 - Viewing counts for projects, running deployments, live deployments, failed deployments, domains, assigned domains, and active SSL domains.
 - Viewing latest deployment status and logs.
+- Viewing per-project Caddy access analytics.
 - Triggering redeployments.
 - Deleting projects.
 - Viewing custom domain DNS and SSL check status.
@@ -115,7 +116,7 @@ docker exec <CADDY_CONTAINER_NAME> caddy validate --config <CADDY_CONFIG_PATH>
 docker exec <CADDY_CONTAINER_NAME> caddy reload --config <CADDY_CONFIG_PATH>
 ```
 
-For domain SSL activation checks, the generated config responds with `"SSL Active"`. After a deployment reaches `running`, the worker callback path rewrites the project domain config to reverse proxy through Caddy to the selected runtime host port.
+For domain SSL activation checks, the generated config responds with `"SSL Active"`. After a deployment reaches `running`, the worker callback path rewrites the project domain config to reverse proxy through Caddy to the selected runtime host port and enables per-project JSON access logs.
 
 ## 3. Database Model
 
@@ -505,6 +506,20 @@ Current behavior:
 
 - This endpoint does not check whether the project exists. If the id has no deployments, it returns an empty array.
 
+#### `GET /api/projects/:id/analytics`
+
+Returns recent Caddy access log entries for the project, newest first. The optional `limit` query parameter accepts `1` through `500` and defaults to `100`.
+
+Each entry includes:
+
+- `host`
+- `path`
+- `status`
+- `latency`
+- `ip`
+- `userAgent`
+- `timestamp`
+
 #### `GET /api/projects/:id/deployments/:deploymentId`
 
 Returns a deployment by deployment id.
@@ -784,6 +799,7 @@ The API loads `.env` from `apps/api/.env` if present, otherwise from the root `.
 | `SERVER_PUBLIC_IP`                    | empty                                                            | API domain checks      | Expected public IP. If empty, API fetches it.                                                                                    |
 | `PUBLIC_IP_LOOKUP_URL`                | `https://api.ipify.org`                                          | API domain checks      | URL used to discover public IP.                                                                                                  |
 | `CADDY_SITES_DIR`                     | `infra/gateway/generated` locally, `/etc/caddy/sites` in Compose | API                    | Directory where generated `.caddy` files are written.                                                                            |
+| `CADDY_ACCESS_LOGS_DIR`               | `CADDY_SITES_DIR/access-logs` locally, `/etc/caddy/sites/access-logs` in Compose | API, Caddy config      | Directory where Caddy writes per-project JSON access logs.                                                                       |
 | `CADDY_CONTAINER_NAME`                | `glide-caddy`                                                    | API                    | Container name used for `docker exec` reloads.                                                                                   |
 | `CADDY_CONFIG_PATH`                   | `/etc/caddy/Caddyfile`                                           | API                    | Caddy config path inside Caddy container.                                                                                        |
 | `CADDY_UPSTREAM_HOST`                 | `host.docker.internal`                                           | API                    | Hostname used inside generated reverse proxy configs to reach published deployment ports.                                         |

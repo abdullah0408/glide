@@ -13,6 +13,7 @@ The project is designed for operators who want a lightweight deployment control 
 - Docker-based clone, build, and runtime execution.
 - PostgreSQL persistence for users, sessions, projects, deployments, and domains.
 - Caddy gateway support for generated domain configs and SSL readiness checks.
+- Per-project Caddy access analytics for host, path, status, latency, IP, user-agent, and timestamp.
 - pnpm workspace with shared TypeScript types and shared TypeScript configuration.
 - Docker Compose stack for local or server deployment.
 
@@ -168,6 +169,7 @@ Important variables:
 | `SERVER_PUBLIC_IP`            | Expected public IP for domain validation.                                                     |
 | `PUBLIC_IP_LOOKUP_URL`        | Fallback URL used to discover the server public IP.                                           |
 | `CADDY_SITES_DIR`             | Directory where generated Caddy site files are written.                                       |
+| `CADDY_ACCESS_LOGS_DIR`       | Directory where Caddy writes per-project JSON access logs.                                    |
 | `CADDY_CONTAINER_NAME`        | Caddy container name used for validation/reload commands.                                     |
 | `CADDY_CONFIG_PATH`           | Caddy config path inside the Caddy container.                                                 |
 | `CADDY_UPSTREAM_HOST`         | Hostname Caddy uses to reach published deployment ports. Defaults to `host.docker.internal`.  |

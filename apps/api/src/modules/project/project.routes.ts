@@ -12,6 +12,7 @@ projectRoutes.post("/", projectController.create);
 projectRoutes.get("/", projectController.getAll);
 projectRoutes.patch("/:id", projectController.update);
 projectRoutes.delete("/:id", projectController.remove);
+projectRoutes.get("/:id/analytics", projectController.getAnalytics);
 projectRoutes.post("/:id/deployments", projectController.deploy);
 projectRoutes.get("/:id/deployments", projectController.getDeployments);
 projectRoutes.get(

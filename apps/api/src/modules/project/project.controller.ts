@@ -5,6 +5,7 @@ import {
   ProjectDetectionError,
   projectDetectionService,
 } from "./project-detection.service.js";
+import { projectAnalyticsService } from "./project-analytics.service.js";
 import { validateDetectFrameworkRequest } from "./project-detection.validation.js";
 import { projectService } from "./project.service.js";
 import {
@@ -21,6 +22,7 @@ type ProjectController = {
   deploy: RequestHandler;
   getDeployments: RequestHandler;
   getDeployment: RequestHandler;
+  getAnalytics: RequestHandler;
   remove: RequestHandler;
 };
 
@@ -206,6 +208,31 @@ export const projectController: ProjectController = {
       }
 
       sendSuccess(response, deployment);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getAnalytics: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const entries = await projectAnalyticsService.getRequestLogs(
+        id,
+        request.query.limit,
+      );
+
+      if (!entries) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, entries);
     } catch (error) {
       next(error);
     }

@@ -56,6 +56,14 @@ function resolveDomainConfigPath(domain: string): string {
   return resolvedFilePath;
 }
 
+function safeLogFilename(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
+}
+
+function accessLogPath(projectId: string): string {
+  return path.join(env.caddyAccessLogsDir, `${safeLogFilename(projectId)}.jsonl`);
+}
+
 export const caddyService = {
   async writeSiteConfig(domain: string, configBody: string): Promise<string> {
     const normalized = normalizeDomain(domain);
@@ -84,11 +92,16 @@ export const caddyService = {
   generateReverseProxyConfig(
     domain: string,
     upstream: string,
+    projectId?: string,
   ): Promise<string> {
     const normalized = normalizeDomain(domain);
+    const logBlock = projectId
+      ? `\n\tlog {\n\t\toutput file ${accessLogPath(projectId)} {\n\t\t\troll_size 10MiB\n\t\t\troll_keep 5\n\t\t\troll_keep_for 720h\n\t\t}\n\t\tformat json\n\t}\n`
+      : "";
+
     return this.writeSiteConfig(
       normalized,
-      `${normalized} {\n\treverse_proxy ${upstream}\n}\n`,
+      `${normalized} {${logBlock}\n\treverse_proxy ${upstream}\n}\n`,
     );
   },
 
@@ -123,10 +136,22 @@ export const caddyService = {
     await this.reload();
   },
 
-  async applyReverseProxy(domain: string, upstream: string): Promise<void> {
-    await this.generateReverseProxyConfig(domain, upstream);
+  async applyReverseProxy(
+    domain: string,
+    upstream: string,
+    projectId?: string,
+  ): Promise<void> {
+    if (projectId) {
+      await fs.mkdir(env.caddyAccessLogsDir, { recursive: true });
+    }
+
+    await this.generateReverseProxyConfig(domain, upstream, projectId);
     await this.validateConfig();
     await this.reload();
+  },
+
+  accessLogPath(projectId: string): string {
+    return accessLogPath(projectId);
   },
 
   async applyDashboardDomain(

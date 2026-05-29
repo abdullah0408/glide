@@ -3,6 +3,7 @@ import {
   ArrowClockwise,
   ArrowLeft,
   ArrowUpRight,
+  ChartLine,
   CircleNotch,
   Copy,
   GitCommit,
@@ -44,11 +45,22 @@ type ProjectFormState = {
   domain: string;
 };
 
+type ProjectAnalyticsEntry = {
+  host: string;
+  path: string;
+  status: number | null;
+  latency: number | null;
+  ip: string | null;
+  userAgent: string | null;
+  timestamp: string;
+};
+
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [analytics, setAnalytics] = useState<ProjectAnalyticsEntry[]>([]);
   const [activeDeploymentId, setActiveDeploymentId] = useState<string | null>(
     null,
   );
@@ -87,6 +99,21 @@ export function ProjectDetailPage() {
     }
   }, [id]);
 
+  const loadAnalytics = useCallback(async () => {
+    if (!id) {
+      return;
+    }
+
+    try {
+      const entries = await apiFetch<ProjectAnalyticsEntry[]>(
+        `/projects/${id}/analytics?limit=100`,
+      );
+      setAnalytics(entries);
+    } catch {
+      setAnalytics([]);
+    }
+  }, [id]);
+
   useEffect(() => {
     if (!id) {
       navigate("/projects", { replace: true });
@@ -94,9 +121,17 @@ export function ProjectDetailPage() {
     }
 
     void loadData();
+    void loadAnalytics();
     const intervalId = window.setInterval(() => void loadData(), POLL_INTERVAL_MS);
-    return () => window.clearInterval(intervalId);
-  }, [id, loadData, navigate]);
+    const analyticsIntervalId = window.setInterval(
+      () => void loadAnalytics(),
+      POLL_INTERVAL_MS * 5,
+    );
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearInterval(analyticsIntervalId);
+    };
+  }, [id, loadAnalytics, loadData, navigate]);
 
   const activeDeployment = useMemo(
     () =>
@@ -231,6 +266,7 @@ export function ProjectDetailPage() {
             deployments={deployments}
             onSelect={setActiveDeploymentId}
           />
+          <ProjectAnalytics entries={analytics} />
           <DeploymentLogs deployment={activeDeployment} />
         </div>
 
@@ -358,6 +394,137 @@ function DeploymentHistory({
       )}
     </section>
   );
+}
+
+function ProjectAnalytics({ entries }: { entries: ProjectAnalyticsEntry[] }) {
+  const total = entries.length;
+  const success = entries.filter(
+    (entry) => entry.status !== null && entry.status < 400,
+  ).length;
+  const errors = entries.filter(
+    (entry) => entry.status !== null && entry.status >= 400,
+  ).length;
+  const latencyEntries = entries.filter((entry) => entry.latency !== null);
+  const averageLatency =
+    latencyEntries.length > 0
+      ? latencyEntries.reduce((sum, entry) => sum + (entry.latency ?? 0), 0) /
+        latencyEntries.length
+      : null;
+
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <ChartLine size={14} className="text-muted-foreground" />
+          <h2 className="text-xs font-semibold text-foreground">
+            Edge analytics
+          </h2>
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {total} requests
+        </span>
+      </header>
+
+      <div className="grid grid-cols-1 border-b border-border sm:grid-cols-4">
+        <AnalyticsMetric label="Requests" value={String(total)} />
+        <AnalyticsMetric label="Success" value={String(success)} />
+        <AnalyticsMetric label="Errors" value={String(errors)} />
+        <AnalyticsMetric
+          label="Avg latency"
+          value={averageLatency === null ? "n/a" : formatLatency(averageLatency)}
+        />
+      </div>
+
+      {entries.length === 0 ? (
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+          No Caddy access logs yet. New requests appear after the next running
+          deployment wires the project domain.
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border">
+                <Th>Time</Th>
+                <Th>Host</Th>
+                <Th>Path</Th>
+                <Th>Status</Th>
+                <Th>Latency</Th>
+                <Th>IP</Th>
+                <Th>User agent</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.slice(0, 25).map((entry, index) => (
+                <tr
+                  key={`${entry.timestamp}-${index}`}
+                  className="border-b border-border last:border-b-0"
+                >
+                  <td className="whitespace-nowrap px-4 py-2 font-mono text-[11px] text-muted-foreground">
+                    {formatRelativeTime(entry.timestamp)}
+                  </td>
+                  <td className="max-w-36 truncate px-4 py-2 font-mono text-xs text-foreground">
+                    {entry.host}
+                  </td>
+                  <td className="max-w-48 truncate px-4 py-2 font-mono text-xs text-foreground">
+                    {entry.path}
+                  </td>
+                  <td className="px-4 py-2">
+                    <StatusCode value={entry.status} />
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">
+                    {entry.latency === null ? "n/a" : formatLatency(entry.latency)}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">
+                    {entry.ip ?? "unknown"}
+                  </td>
+                  <td className="max-w-64 truncate px-4 py-2 text-xs text-muted-foreground">
+                    {entry.userAgent ?? "unknown"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AnalyticsMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="border-border px-4 py-3 sm:border-r sm:last:border-r-0">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 font-mono text-lg font-semibold text-foreground">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function StatusCode({ value }: { value: number | null }) {
+  const isError = value !== null && value >= 400;
+
+  return (
+    <span
+      className={[
+        "inline-flex rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium",
+        isError
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-chart-2/30 bg-chart-2/10 text-chart-2",
+      ].join(" ")}
+    >
+      {value ?? "n/a"}
+    </span>
+  );
+}
+
+function formatLatency(seconds: number): string {
+  if (seconds < 1) {
+    return `${Math.round(seconds * 1000)}ms`;
+  }
+
+  return `${seconds.toFixed(2)}s`;
 }
 
 function DeploymentLogs({ deployment }: { deployment: Deployment | null }) {

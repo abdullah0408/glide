@@ -88,7 +88,7 @@ export const workerService = {
         const upstream = `${env.caddyUpstreamHost}:${patch.hostPort}`;
 
         void caddyService
-          .applyReverseProxy(project.domain, upstream)
+          .applyReverseProxy(project.domain, upstream, project.id)
           .catch((error) => {
             logger.warn("failed to wire caddy reverse proxy for deployment", {
               jobId,

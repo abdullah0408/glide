@@ -45,6 +45,7 @@ services:
       SERVER_PUBLIC_IP: ${SERVER_PUBLIC_IP:-}
       PUBLIC_IP_LOOKUP_URL: ${PUBLIC_IP_LOOKUP_URL:-https://api.ipify.org}
       CADDY_SITES_DIR: /etc/caddy/sites
+      CADDY_ACCESS_LOGS_DIR: /etc/caddy/sites/access-logs
       CADDY_CONTAINER_NAME: glide-caddy
       CADDY_CONFIG_PATH: /etc/caddy/Caddyfile
       CADDY_UPSTREAM_HOST: ${CADDY_UPSTREAM_HOST:-host.docker.internal}

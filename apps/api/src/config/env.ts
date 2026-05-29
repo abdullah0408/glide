@@ -40,6 +40,12 @@ export const env = {
     process.env.PUBLIC_IP_LOOKUP_URL ?? "https://api.ipify.org",
   caddySitesDir:
     process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
+  caddyAccessLogsDir:
+    process.env.CADDY_ACCESS_LOGS_DIR ??
+    resolve(
+      process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
+      "access-logs",
+    ),
   caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
   caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
   caddyUpstreamHost: process.env.CADDY_UPSTREAM_HOST ?? "host.docker.internal",

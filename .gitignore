@@ -9,6 +9,11 @@ build/
 .pnpm-store/
 .DS_Store
 
+infra/gateway/generated/access-logs/*
+
+infra/gateway/generated/*
+!infra/gateway/generated/.gitkeep
+
 storage/repos/*
 storage/builds/*
 storage/certs/*
