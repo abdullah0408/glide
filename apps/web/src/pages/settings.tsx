@@ -3,6 +3,7 @@ import {
   Clock,
   Desktop,
   DeviceMobile,
+  Envelope,
   GlobeHemisphereWest,
   Key,
   MapPin,
@@ -32,7 +33,8 @@ type SettingsSection =
   | "users"
   | "password"
   | "sessions"
-  | "dashboard-domain";
+  | "dashboard-domain"
+  | "email";
 
 type DashboardDomainSettings = {
   dashboardDomain: string | null;
@@ -74,6 +76,12 @@ const settingsTabs: Array<{
     id: "dashboard-domain",
     icon: GlobeHemisphereWest,
     label: "Dashboard Domain",
+    requires: "super_admin",
+  },
+  {
+    id: "email",
+    icon: Envelope,
+    label: "Email",
     requires: "super_admin",
   },
 ];
@@ -138,6 +146,7 @@ export function SettingsPage() {
           {activeSection === "dashboard-domain" ? (
             <DashboardDomainCard />
           ) : null}
+          {activeSection === "email" ? <EmailSettingsCard /> : null}
         </div>
       </div>
     </>
@@ -959,6 +968,440 @@ function DashboardDomainCard() {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+type EmailProvider = "smtp" | "resend" | "sendgrid";
+
+type EmailSettingsResponse = {
+  enabled: boolean;
+  provider: EmailProvider | null;
+  fromAddress: string | null;
+  fromName: string | null;
+  smtp: {
+    host: string;
+    port: number;
+    secure: boolean;
+    username: string;
+    passwordSet: boolean;
+  };
+  resend: { apiKeySet: boolean };
+  sendgrid: { apiKeySet: boolean };
+  updatedAt: string;
+};
+
+type EmailSettingsForm = {
+  enabled: boolean;
+  provider: EmailProvider;
+  fromAddress: string;
+  fromName: string;
+  smtp: {
+    host: string;
+    port: string;
+    secure: boolean;
+    username: string;
+    password: string;
+    passwordSet: boolean;
+  };
+  resend: { apiKey: string; apiKeySet: boolean };
+  sendgrid: { apiKey: string; apiKeySet: boolean };
+};
+
+const emptyEmailForm: EmailSettingsForm = {
+  enabled: false,
+  provider: "smtp",
+  fromAddress: "",
+  fromName: "",
+  smtp: {
+    host: "",
+    port: "587",
+    secure: false,
+    username: "",
+    password: "",
+    passwordSet: false,
+  },
+  resend: { apiKey: "", apiKeySet: false },
+  sendgrid: { apiKey: "", apiKeySet: false },
+};
+
+function EmailSettingsCard() {
+  const [form, setForm] = useState<EmailSettingsForm>(emptyEmailForm);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [testTo, setTestTo] = useState("");
+  const [isTesting, setIsTesting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function applySettings(settings: EmailSettingsResponse) {
+    setForm({
+      enabled: settings.enabled,
+      provider: settings.provider ?? "smtp",
+      fromAddress: settings.fromAddress ?? "",
+      fromName: settings.fromName ?? "",
+      smtp: {
+        host: settings.smtp.host,
+        port: String(settings.smtp.port),
+        secure: settings.smtp.secure,
+        username: settings.smtp.username,
+        password: "",
+        passwordSet: settings.smtp.passwordSet,
+      },
+      resend: { apiKey: "", apiKeySet: settings.resend.apiKeySet },
+      sendgrid: { apiKey: "", apiKeySet: settings.sendgrid.apiKeySet },
+    });
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const settings = await apiFetch<EmailSettingsResponse>("/settings/email");
+
+        if (cancelled) return;
+
+        applySettings(settings);
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to load email settings."));
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function saveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSaving) return;
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    const payload: Record<string, unknown> = {
+      enabled: form.enabled,
+      provider: form.provider,
+      fromAddress: form.fromAddress.trim() || null,
+      fromName: form.fromName.trim() || null,
+    };
+
+    if (form.provider === "smtp") {
+      const smtp: Record<string, unknown> = {
+        host: form.smtp.host.trim(),
+        port: Number(form.smtp.port) || 587,
+        secure: form.smtp.secure,
+        username: form.smtp.username.trim(),
+      };
+
+      if (form.smtp.password) {
+        smtp.password = form.smtp.password;
+      }
+
+      payload.smtp = smtp;
+    }
+
+    if (form.provider === "resend" && form.resend.apiKey) {
+      payload.resend = { apiKey: form.resend.apiKey };
+    }
+
+    if (form.provider === "sendgrid" && form.sendgrid.apiKey) {
+      payload.sendgrid = { apiKey: form.sendgrid.apiKey };
+    }
+
+    try {
+      const settings = await apiFetch<EmailSettingsResponse>(
+        "/settings/email",
+        {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        },
+      );
+
+      applySettings(settings);
+      setMessage("Email settings saved.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to save email settings."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function sendTest() {
+    if (isTesting) return;
+
+    if (!testTo.trim()) {
+      setError("Enter a test recipient address.");
+      return;
+    }
+
+    setIsTesting(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiFetch<{ ok: boolean }>("/settings/email/test", {
+        method: "POST",
+        body: JSON.stringify({ to: testTo.trim() }),
+      });
+      setMessage(`Test email sent to ${testTo.trim()}.`);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to send test email."));
+    } finally {
+      setIsTesting(false);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">Email</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Send notification emails for users, projects, deployments, and
+          domains. Configure exactly one provider at a time.
+        </p>
+      </div>
+
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
+
+      <form className="flex flex-col gap-5" onSubmit={saveSettings}>
+        <label className="flex items-start gap-2 rounded-md border border-border bg-secondary/30 px-3 py-2 text-xs">
+          <input
+            type="checkbox"
+            checked={form.enabled}
+            disabled={isLoading || isSaving}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, enabled: event.target.checked }))
+            }
+            className="mt-0.5"
+          />
+          <span>
+            <span className="block text-foreground">Send notification emails</span>
+            <span className="block text-muted-foreground">
+              When off, every event is silently dropped.
+            </span>
+          </span>
+        </label>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Field
+            label="From address"
+            value={form.fromAddress}
+            placeholder="noreply@example.com"
+            type="email"
+            disabled={isLoading || isSaving}
+            onChange={(value) =>
+              setForm((current) => ({ ...current, fromAddress: value }))
+            }
+          />
+          <Field
+            label="From name"
+            value={form.fromName}
+            placeholder="Glide"
+            disabled={isLoading || isSaving}
+            onChange={(value) =>
+              setForm((current) => ({ ...current, fromName: value }))
+            }
+          />
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+            Provider
+          </span>
+          <div className="grid grid-cols-3 gap-2">
+            {(["smtp", "resend", "sendgrid"] as const).map((provider) => (
+              <button
+                key={provider}
+                type="button"
+                onClick={() =>
+                  setForm((current) => ({ ...current, provider }))
+                }
+                disabled={isLoading || isSaving}
+                className={cn(
+                  "rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                  form.provider === provider
+                    ? "border-foreground bg-secondary text-foreground"
+                    : "border-border bg-background text-muted-foreground hover:bg-secondary/60",
+                )}
+              >
+                {provider === "smtp"
+                  ? "SMTP"
+                  : provider === "resend"
+                    ? "Resend"
+                    : "SendGrid"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {form.provider === "smtp" ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field
+              label="Host"
+              value={form.smtp.host}
+              placeholder="smtp.example.com"
+              disabled={isLoading || isSaving}
+              onChange={(value) =>
+                setForm((current) => ({
+                  ...current,
+                  smtp: { ...current.smtp, host: value },
+                }))
+              }
+            />
+            <Field
+              label="Port"
+              value={form.smtp.port}
+              placeholder="587"
+              disabled={isLoading || isSaving}
+              onChange={(value) =>
+                setForm((current) => ({
+                  ...current,
+                  smtp: { ...current.smtp, port: value },
+                }))
+              }
+            />
+            <Field
+              label="Username"
+              value={form.smtp.username}
+              disabled={isLoading || isSaving}
+              onChange={(value) =>
+                setForm((current) => ({
+                  ...current,
+                  smtp: { ...current.smtp, username: value },
+                }))
+              }
+            />
+            <Field
+              label={
+                form.smtp.passwordSet
+                  ? "Password (saved, leave blank to keep)"
+                  : "Password"
+              }
+              type="password"
+              value={form.smtp.password}
+              disabled={isLoading || isSaving}
+              onChange={(value) =>
+                setForm((current) => ({
+                  ...current,
+                  smtp: { ...current.smtp, password: value },
+                }))
+              }
+            />
+            <label className="flex items-start gap-2 text-xs md:col-span-2">
+              <input
+                type="checkbox"
+                checked={form.smtp.secure}
+                disabled={isLoading || isSaving}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    smtp: { ...current.smtp, secure: event.target.checked },
+                  }))
+                }
+                className="mt-0.5"
+              />
+              <span className="text-muted-foreground">
+                Use TLS (typically port 465). Off uses STARTTLS on port 587.
+              </span>
+            </label>
+          </div>
+        ) : null}
+
+        {form.provider === "resend" ? (
+          <Field
+            label={
+              form.resend.apiKeySet
+                ? "API key (saved, leave blank to keep)"
+                : "Resend API key"
+            }
+            type="password"
+            value={form.resend.apiKey}
+            placeholder="re_..."
+            disabled={isLoading || isSaving}
+            onChange={(value) =>
+              setForm((current) => ({
+                ...current,
+                resend: { ...current.resend, apiKey: value },
+              }))
+            }
+          />
+        ) : null}
+
+        {form.provider === "sendgrid" ? (
+          <Field
+            label={
+              form.sendgrid.apiKeySet
+                ? "API key (saved, leave blank to keep)"
+                : "SendGrid API key"
+            }
+            type="password"
+            value={form.sendgrid.apiKey}
+            placeholder="SG..."
+            disabled={isLoading || isSaving}
+            onChange={(value) =>
+              setForm((current) => ({
+                ...current,
+                sendgrid: { ...current.sendgrid, apiKey: value },
+              }))
+            }
+          />
+        ) : null}
+
+        <div className="flex justify-end border-t border-border pt-4">
+          <button
+            type="submit"
+            disabled={isLoading || isSaving}
+            className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSaving ? "Saving..." : "Save email settings"}
+          </button>
+        </div>
+      </form>
+
+      <div className="flex flex-col gap-3 rounded-md border border-border bg-secondary/20 p-4">
+        <div>
+          <h3 className="text-xs font-semibold text-foreground">Send a test email</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Save your settings first, then send a one-off message to verify the
+            connection.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 md:flex-row">
+          <input
+            type="email"
+            value={testTo}
+            placeholder="you@example.com"
+            disabled={isTesting}
+            onChange={(event) => setTestTo(event.target.value)}
+            className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          />
+          <button
+            type="button"
+            onClick={() => void sendTest()}
+            disabled={isTesting || !testTo.trim()}
+            className="rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isTesting ? "Sending..." : "Send test"}
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

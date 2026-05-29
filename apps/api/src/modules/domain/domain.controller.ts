@@ -19,6 +19,13 @@ type DomainController = {
 export const domainController: DomainController = {
   create: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
       const validation = validateCreateDomain(request.body);
 
       if (!validation.success) {
@@ -26,7 +33,7 @@ export const domainController: DomainController = {
         return;
       }
 
-      const result = await domainService.createDomain(validation.data);
+      const result = await domainService.createDomain(validation.data, actor);
 
       if (!result.ok) {
         if (result.reason === "project_not_found") {
@@ -103,7 +110,13 @@ export const domainController: DomainController = {
 
   update: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
@@ -117,7 +130,11 @@ export const domainController: DomainController = {
         return;
       }
 
-      const result = await domainService.updateDomain(id, validation.data);
+      const result = await domainService.updateDomain(
+        id,
+        validation.data,
+        actor,
+      );
 
       if (!result.ok) {
         response.status(404).json({
@@ -137,14 +154,20 @@ export const domainController: DomainController = {
 
   retry: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
         return;
       }
 
-      const domain = await domainService.retryProvisioning(id);
+      const domain = await domainService.retryProvisioning(id, actor);
 
       if (!domain) {
         response.status(404).json({ error: "Domain not found" });
@@ -159,14 +182,20 @@ export const domainController: DomainController = {
 
   remove: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
         return;
       }
 
-      const domain = await domainService.deleteDomain(id);
+      const domain = await domainService.deleteDomain(id, actor);
 
       if (!domain) {
         response.status(404).json({ error: "Domain not found" });

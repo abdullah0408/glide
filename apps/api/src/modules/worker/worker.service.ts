@@ -2,6 +2,7 @@ import { DEPLOYMENT_STATUSES, type DeploymentStatus } from "@glide/shared";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
+import { emailDispatcher } from "../email/email.dispatcher.js";
 import { projectRepository } from "../project/project.repository.js";
 import type { DeploymentPatch } from "../project/project.types.js";
 
@@ -77,7 +78,7 @@ export const workerService = {
       });
     }
 
-    await projectRepository.updateDeployment(jobId, patch);
+    const updated = await projectRepository.updateDeployment(jobId, patch);
 
     if (patch.status === "running" && patch.hostPort) {
       const project = await projectRepository.findProjectById(
@@ -97,6 +98,27 @@ export const workerService = {
               error,
             });
           });
+
+        void emailDispatcher.dispatch({
+          type: "deployment.succeeded",
+          deployment: updated,
+          project,
+        });
+      }
+    }
+
+    if (patch.status === "failed") {
+      const project = await projectRepository.findProjectById(
+        deployment.projectId,
+      );
+
+      if (project) {
+        void emailDispatcher.dispatch({
+          type: "deployment.failed",
+          deployment: updated,
+          project,
+          error: patch.error ?? updated.error ?? "Deployment failed",
+        });
       }
     }
 

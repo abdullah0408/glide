@@ -1,6 +1,8 @@
 // TODO: MOVE TO WORKER
 
 import { logger } from "../../config/logger.js";
+import { emailDispatcher } from "../email/email.dispatcher.js";
+import type { User } from "../user/user.types.js";
 import { caddyService } from "./caddy.service.js";
 import { dnsService } from "./dns.service.js";
 import { domainRepository } from "./domain.repository.js";
@@ -8,24 +10,33 @@ import type { DomainRecord } from "./domain.types.js";
 import { sslMonitorWorker } from "./ssl-monitor.worker.js";
 
 export const domainProvisioningWorker = {
-  start(record: DomainRecord): void {
-    void this.provision(record).catch((error) => {
+  start(record: DomainRecord, actor: User | null): void {
+    void this.provision(record, actor).catch((error) => {
       logger.error("unhandled domain provisioning failure", {
         id: record.id,
         domain: record.domain,
         error
       });
 
+      const message =
+        error instanceof Error ? error.message : "Unknown provisioning error";
+
       void domainRepository.updateProvisioning(record.id, {
         status: "failed",
         sslStatus: "failed",
-        lastError:
-          error instanceof Error ? error.message : "Unknown provisioning error"
+        lastError: message
+      });
+
+      void emailDispatcher.dispatch({
+        type: "domain.failed",
+        domain: record,
+        error: message,
+        actor
       });
     });
   },
 
-  async provision(record: DomainRecord): Promise<void> {
+  async provision(record: DomainRecord, actor: User | null): Promise<void> {
     logger.info("domain provisioning started", {
       id: record.id,
       domain: record.domain
@@ -42,10 +53,19 @@ export const domainProvisioningWorker = {
     const dnsResult = await dnsService.verifyDomain(record.domain);
 
     if (!dnsResult.verified) {
+      const message = `DNS A record must point to ${dnsResult.expectedIp}`;
+
       await domainRepository.updateProvisioning(record.id, {
         status: "domain_not_found",
         dnsResolved: false,
-        lastError: `DNS A record must point to ${dnsResult.expectedIp}`
+        lastError: message
+      });
+
+      void emailDispatcher.dispatch({
+        type: "domain.failed",
+        domain: record,
+        error: message,
+        actor
       });
       return;
     }
@@ -66,5 +86,26 @@ export const domainProvisioningWorker = {
     }
 
     await sslMonitorWorker.waitForSsl(latest);
+
+    const final = await domainRepository.findById(record.id);
+
+    if (!final) {
+      return;
+    }
+
+    if (final.status === "active") {
+      void emailDispatcher.dispatch({
+        type: "domain.activated",
+        domain: final,
+        actor
+      });
+    } else if (final.status === "failed") {
+      void emailDispatcher.dispatch({
+        type: "domain.failed",
+        domain: final,
+        error: final.lastError ?? "SSL provisioning failed",
+        actor
+      });
+    }
   }
 };

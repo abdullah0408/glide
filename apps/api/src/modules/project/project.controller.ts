@@ -52,6 +52,13 @@ export const projectController: ProjectController = {
 
   create: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
       const validation = validateCreateProject(
         request.body,
         env.deploymentBaseDomain,
@@ -62,7 +69,10 @@ export const projectController: ProjectController = {
         return;
       }
 
-      const project = await projectService.createProject(validation.data);
+      const project = await projectService.createProject(
+        validation.data,
+        actor,
+      );
 
       if (!project) {
         response.status(409).json({ error: "Project domain already exists" });
@@ -108,7 +118,13 @@ export const projectController: ProjectController = {
 
   update: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
@@ -122,7 +138,11 @@ export const projectController: ProjectController = {
         return;
       }
 
-      const result = await projectService.updateProject(id, validation.data);
+      const result = await projectService.updateProject(
+        id,
+        validation.data,
+        actor,
+      );
 
       if (!result.ok) {
         response
@@ -144,14 +164,20 @@ export const projectController: ProjectController = {
 
   deploy: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
         return;
       }
 
-      const deployment = await projectService.deployProject(id);
+      const deployment = await projectService.deployProject(id, actor);
 
       if (!deployment) {
         response.status(404).json({ error: "Project not found" });
@@ -240,14 +266,20 @@ export const projectController: ProjectController = {
 
   remove: async (request, response, next) => {
     try {
+      const actor = request.auth?.user;
       const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
 
       if (!id) {
         response.status(400).json({ error: "id is required" });
         return;
       }
 
-      const project = await projectService.deleteProject(id);
+      const project = await projectService.deleteProject(id, actor);
 
       if (!project) {
         response.status(404).json({ error: "Project not found" });

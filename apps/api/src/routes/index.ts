@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { authRoutes } from "../modules/auth/auth.routes.js";
 import { domainRoutes } from "../modules/domain/domain.routes.js";
+import { emailRoutes } from "../modules/email/email.routes.js";
 import { healthController } from "../modules/health/health.controller.js";
 import { healthRoutes } from "../modules/health/health.routes.js";
 import { projectRoutes } from "../modules/project/project.routes.js";
@@ -17,4 +18,5 @@ routes.use("/users", userRoutes);
 routes.use("/domains", domainRoutes);
 routes.use("/projects", projectRoutes);
 routes.use("/settings", settingsRoutes);
+routes.use("/settings/email", emailRoutes);
 routes.use("/worker", workerRoutes);

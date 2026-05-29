@@ -32,6 +32,7 @@ const deploymentSelect = `
   SELECT
     id,
     "projectId",
+    "triggeredByUserId",
     status,
     "commitSha",
     "imageTag",
@@ -64,6 +65,7 @@ const deploymentReturning = `
   RETURNING
     id,
     "projectId",
+    "triggeredByUserId",
     status,
     "commitSha",
     "imageTag",
@@ -157,22 +159,26 @@ export const projectRepository = {
     return rows[0] ?? null;
   },
 
-  async createDeployment(projectId: string): Promise<DeploymentRecord> {
+  async createDeployment(
+    projectId: string,
+    triggeredByUserId: string | null,
+  ): Promise<DeploymentRecord> {
     const id = createId("deployment");
     const rows = await query<DeploymentRecord>(
       `
         INSERT INTO "Deployment" (
           id,
           "projectId",
+          "triggeredByUserId",
           status,
           logs,
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, 'queued'::"DeploymentStatus", '', NOW(), NOW())
+        VALUES ($1, $2, $3, 'queued'::"DeploymentStatus", '', NOW(), NOW())
         ${deploymentReturning}
       `,
-      [id, projectId],
+      [id, projectId, triggeredByUserId],
     );
 
     return rows[0] as DeploymentRecord;
@@ -255,6 +261,7 @@ export const projectRepository = {
       SELECT DISTINCT ON ("projectId")
         id,
         "projectId",
+        "triggeredByUserId",
         status,
         "commitSha",
         "imageTag",

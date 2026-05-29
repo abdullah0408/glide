@@ -201,6 +201,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
     CREATE TABLE IF NOT EXISTS "Deployment" (
       id text PRIMARY KEY,
       "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      "triggeredByUserId" text REFERENCES "User"(id) ON DELETE SET NULL,
       status "DeploymentStatus" NOT NULL DEFAULT 'queued',
       "commitSha" text,
       "imageTag" text,
@@ -216,6 +217,38 @@ export async function ensureDatabaseSchema(): Promise<void> {
 
   await query(`
     ALTER TABLE "Deployment"
-      ADD COLUMN IF NOT EXISTS "hostPort" integer;
+      ADD COLUMN IF NOT EXISTS "hostPort" integer,
+      ADD COLUMN IF NOT EXISTS "triggeredByUserId" text;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Deployment"
+        ADD CONSTRAINT "Deployment_triggeredByUserId_fkey"
+        FOREIGN KEY ("triggeredByUserId") REFERENCES "User"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "EmailSettings" (
+      id integer PRIMARY KEY DEFAULT 1,
+      provider text,
+      "fromAddress" text,
+      "fromName" text,
+      enabled boolean NOT NULL DEFAULT false,
+      config text NOT NULL DEFAULT '{}',
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      CONSTRAINT email_settings_singleton CHECK (id = 1)
+    );
+  `);
+
+  await query(`
+    INSERT INTO "EmailSettings" (id, enabled, config)
+    VALUES (1, false, '{}')
+    ON CONFLICT (id) DO NOTHING;
   `);
 }

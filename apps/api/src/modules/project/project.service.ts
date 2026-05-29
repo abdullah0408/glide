@@ -9,6 +9,8 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
 import { domainRepository } from "../domain/domain.repository.js";
+import { emailDispatcher } from "../email/email.dispatcher.js";
+import type { User } from "../user/user.types.js";
 import { workerClient } from "../worker/worker-client.js";
 import { projectRepository } from "./project.repository.js";
 import type {
@@ -206,15 +208,29 @@ async function failDeployment(
     `\nDeployment failed: ${message}\n`,
   );
 
-  await projectRepository.updateDeployment(deploymentId, {
+  const updated = await projectRepository.updateDeployment(deploymentId, {
     status: "failed",
     error: message,
     finishedAt: new Date(),
   });
+
+  const project = await projectRepository.findProjectById(updated.projectId);
+
+  if (project) {
+    void emailDispatcher.dispatch({
+      type: "deployment.failed",
+      deployment: updated,
+      project,
+      error: message,
+    });
+  }
 }
 
 export const projectService = {
-  async createProject(input: CreateProjectInput): Promise<Project | null> {
+  async createProject(
+    input: CreateProjectInput,
+    actor: User,
+  ): Promise<Project | null> {
     const [existing, existingDomain] = await Promise.all([
       projectRepository.findProjectByDomain(input.domain),
       domainRepository.findByDomain(input.domain),
@@ -225,8 +241,17 @@ export const projectService = {
     }
 
     const project = await projectRepository.createProject(input);
-    const deployment = await projectRepository.createDeployment(project.id);
+    const deployment = await projectRepository.createDeployment(
+      project.id,
+      actor.id,
+    );
     this.startDeployment(deployment);
+
+    void emailDispatcher.dispatch({
+      type: "project.created",
+      project,
+      actor,
+    });
 
     return toProjectResponse(project, deployment);
   },
@@ -278,20 +303,29 @@ export const projectService = {
     return deployment ? toDeploymentResponse(deployment) : null;
   },
 
-  async deployProject(projectId: string): Promise<Deployment | null> {
+  async deployProject(
+    projectId: string,
+    actor: User,
+  ): Promise<Deployment | null> {
     const project = await projectRepository.findProjectById(projectId);
 
     if (!project) {
       return null;
     }
 
-    const deployment = await projectRepository.createDeployment(project.id);
+    const deployment = await projectRepository.createDeployment(
+      project.id,
+      actor.id,
+    );
     this.startDeployment(deployment);
 
     return toDeploymentResponse(deployment);
   },
 
-  async deleteProject(projectId: string): Promise<Project | null> {
+  async deleteProject(
+    projectId: string,
+    actor: User,
+  ): Promise<Project | null> {
     const [project, latestDeployment] = await Promise.all([
       projectRepository.findProjectById(projectId),
       projectRepository.findLatestDeployment(projectId),
@@ -318,12 +352,19 @@ export const projectService = {
       return null;
     }
 
+    void emailDispatcher.dispatch({
+      type: "project.deleted",
+      project: deleted,
+      actor,
+    });
+
     return toProjectResponse(deleted, latestDeployment);
   },
 
   async updateProject(
     projectId: string,
     input: UpdateProjectInput,
+    actor: User,
   ): Promise<UpdateProjectResult> {
     const project = await projectRepository.findProjectById(projectId);
 
@@ -353,6 +394,12 @@ export const projectService = {
 
     const latestDeployment =
       await projectRepository.findLatestDeployment(projectId);
+
+    void emailDispatcher.dispatch({
+      type: "project.updated",
+      project: updated,
+      actor,
+    });
 
     return {
       ok: true,

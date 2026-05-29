@@ -1,5 +1,7 @@
 import { logger } from "../../config/logger.js";
+import { emailDispatcher } from "../email/email.dispatcher.js";
 import { projectRepository } from "../project/project.repository.js";
+import type { User } from "../user/user.types.js";
 import { caddyService } from "./caddy.service.js";
 import { domainProvisioningWorker } from "./domain-provisioning.worker.js";
 import { domainRepository } from "./domain.repository.js";
@@ -48,7 +50,10 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 export const domainService = {
-  async createDomain(input: CreateDomainInput): Promise<DomainMutationResult> {
+  async createDomain(
+    input: CreateDomainInput,
+    actor: User,
+  ): Promise<DomainMutationResult> {
     const existingDomain = await domainRepository.findByDomain(input.domain);
 
     if (existingDomain) {
@@ -86,7 +91,13 @@ export const domainService = {
       throw error;
     }
 
-    domainProvisioningWorker.start(createdDomain);
+    domainProvisioningWorker.start(createdDomain, actor);
+
+    void emailDispatcher.dispatch({
+      type: "domain.created",
+      domain: createdDomain,
+      actor,
+    });
 
     return { ok: true, domain: toDomainResponse(createdDomain) };
   },
@@ -129,6 +140,7 @@ export const domainService = {
   async updateDomain(
     id: string,
     input: UpdateDomainInput,
+    _actor: User,
   ): Promise<DomainMutationResult> {
     if (input.projectId) {
       const project = await projectRepository.findProjectById(input.projectId);
@@ -147,7 +159,7 @@ export const domainService = {
     return { ok: true, domain: toDomainResponse(domain) };
   },
 
-  async deleteDomain(id: string): Promise<DomainResponse | null> {
+  async deleteDomain(id: string, actor: User): Promise<DomainResponse | null> {
     const domain = await domainRepository.delete(id);
 
     if (!domain) {
@@ -161,14 +173,23 @@ export const domainService = {
       });
     });
 
+    void emailDispatcher.dispatch({
+      type: "domain.deleted",
+      domain,
+      actor,
+    });
+
     return toDomainResponse(domain);
   },
 
-  async retryProvisioning(id: string): Promise<DomainResponse | null> {
+  async retryProvisioning(
+    id: string,
+    actor: User,
+  ): Promise<DomainResponse | null> {
     const domain = await domainRepository.resetProvisioning(id);
 
     if (domain) {
-      domainProvisioningWorker.start(domain);
+      domainProvisioningWorker.start(domain, actor);
     }
 
     return domain ? toDomainResponse(domain) : null;

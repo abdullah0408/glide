@@ -17,6 +17,7 @@ export type ProjectRecord = {
 export type DeploymentRecord = {
   id: string;
   projectId: string;
+  triggeredByUserId: string | null;
   status: DeploymentStatus;
   commitSha: string | null;
   imageTag: string | null;

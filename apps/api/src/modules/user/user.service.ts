@@ -13,6 +13,7 @@ import {
   permissionsEditPermissionForRole,
   viewPermissionForRole,
 } from "../auth/permissions.js";
+import { emailDispatcher } from "../email/email.dispatcher.js";
 import { userRepository } from "./user.repository.js";
 import type { CreateUserInput, UpdateUserInput, User } from "./user.types.js";
 
@@ -135,6 +136,12 @@ export const userService = {
       ...(input.avatar ? { avatar: input.avatar } : {}),
     });
 
+    void emailDispatcher.dispatch({
+      type: "user.created",
+      newUser: user,
+      actor,
+    });
+
     return { ok: true, user };
   },
 
@@ -208,6 +215,12 @@ export const userService = {
       return { ok: false, reason: "user_not_found" };
     }
 
+    void emailDispatcher.dispatch({
+      type: "user.updated",
+      targetUser: user,
+      actor,
+    });
+
     return { ok: true, user };
   },
 
@@ -235,6 +248,12 @@ export const userService = {
     if (!user) {
       return { ok: false, reason: "user_not_found" };
     }
+
+    void emailDispatcher.dispatch({
+      type: "user.deleted",
+      targetUser: user,
+      actor,
+    });
 
     return { ok: true, user };
   },
