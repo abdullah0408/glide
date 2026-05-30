@@ -16,14 +16,14 @@ import {
   type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { errorMessage } from "@/lib/project-helpers";
+import { errorMessage, formatRelativeTime, projectUrl } from "@/lib/project-helpers";
 import { cn } from "@/lib/utils";
 
 type Tab = "all" | MarketplaceCategory;
@@ -60,12 +60,14 @@ export function MarketplacePage() {
   const { hasPermission } = useAuth();
   const [active, setActive] = useState<Tab>("all");
   const [items, setItems] = useState<MarketplaceTemplateSummary[]>([]);
+  const [installedApps, setInstalledApps] = useState<Project[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [installSlug, setInstallSlug] = useState<string | null>(null);
 
   const canView = hasPermission("marketplace:view");
   const canInstall = hasPermission("marketplace:install");
+  const canViewProjects = hasPermission("projects:view");
 
   const loadCatalog = useCallback(async () => {
     if (!canView) {
@@ -92,6 +94,31 @@ export function MarketplacePage() {
     void loadCatalog();
   }, [loadCatalog]);
 
+  useEffect(() => {
+    if (!canViewProjects) {
+      setInstalledApps([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    apiFetch<Project[]>("/projects")
+      .then((projects) => {
+        if (!cancelled) {
+          setInstalledApps(projects.filter((project) => project.templateSlug));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInstalledApps([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canViewProjects]);
+
   const visible = useMemo(
     () =>
       active === "all" ? items : items.filter((item) => item.category === active),
@@ -107,6 +134,10 @@ export function MarketplacePage() {
       />
 
       {error ? <FormAlert message={error} /> : null}
+
+      {installedApps.length > 0 ? (
+        <InstalledApps apps={installedApps} templates={items} />
+      ) : null}
 
       <nav className="-mb-2 flex items-center gap-1 overflow-x-auto border-b border-border">
         {TABS.map((tab) => {
@@ -160,6 +191,62 @@ export function MarketplacePage() {
         />
       ) : null}
     </>
+  );
+}
+
+function InstalledApps({
+  apps,
+  templates,
+}: {
+  apps: Project[];
+  templates: MarketplaceTemplateSummary[];
+}) {
+  const templateBySlug = new Map(templates.map((template) => [template.slug, template]));
+
+  return (
+    <section className="rounded-md border border-border bg-background">
+      <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div>
+          <h2 className="text-xs font-semibold text-foreground">
+            Installed apps
+          </h2>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {apps.length} marketplace install{apps.length === 1 ? "" : "s"}
+          </p>
+        </div>
+      </header>
+      <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+        {apps.slice(0, 3).map((project) => {
+          const template = project.templateSlug
+            ? templateBySlug.get(project.templateSlug)
+            : undefined;
+          const Icon = iconFor(template?.icon ?? "Cube");
+
+          return (
+            <Link
+              key={project.id}
+              to={`/projects/${project.id}`}
+              className="group grid grid-cols-[auto_1fr] gap-3 p-4 transition-colors hover:bg-secondary/40"
+            >
+              <span className="flex size-9 items-center justify-center rounded-md border border-border bg-secondary text-foreground">
+                <Icon size={17} />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium text-foreground group-hover:underline">
+                  {project.name}
+                </span>
+                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
+                  {project.templateSlug ?? "template"} / {formatRelativeTime(project.updatedAt)}
+                </span>
+                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
+                  {projectUrl(project)}
+                </span>
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -359,6 +446,8 @@ function InstallTemplateDialog({
           </div>
         ) : (
           <>
+            <TemplatePreview template={template} />
+
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <FormField
                 label="Project name"
@@ -387,26 +476,24 @@ function InstallTemplateDialog({
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Configuration
                 </h3>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {template.env.map((spec) => {
-                    const hint = spec.description;
-                    return (
-                      <FormField
-                        key={spec.key}
-                        label={spec.label ?? spec.key}
-                        {...(hint ? { hint } : {})}
-                        type={spec.secret ? "password" : "text"}
-                        value={form.envValues[spec.key] ?? ""}
-                        onChange={(event) =>
-                          updateEnv(spec.key, event.target.value)
-                        }
-                        required={spec.required ?? false}
-                      />
-                    );
-                  })}
-                </div>
+                <MarketplaceEnvGroup
+                  specs={template.env.filter((spec) => spec.required)}
+                  title="Required"
+                  values={form.envValues}
+                  onGenerate={(key) => updateEnv(key, generatePassword())}
+                  onUpdate={updateEnv}
+                />
+                <MarketplaceEnvGroup
+                  specs={template.env.filter((spec) => !spec.required)}
+                  title="Optional"
+                  values={form.envValues}
+                  onGenerate={(key) => updateEnv(key, generatePassword())}
+                  onUpdate={updateEnv}
+                />
               </div>
             ) : null}
+
+            <PostInstallInstructions form={form} template={template} />
 
             <div className="flex flex-col gap-3">
               <button
@@ -476,4 +563,142 @@ function InstallTemplateDialog({
       </form>
     </div>
   );
+}
+
+function TemplatePreview({ template }: { template: MarketplaceTemplate }) {
+  const Icon = iconFor(template.icon);
+
+  return (
+    <section className="grid grid-cols-1 overflow-hidden rounded-md border border-border bg-secondary/20 md:grid-cols-[160px_1fr]">
+      <div className="flex min-h-36 items-center justify-center border-b border-border bg-background md:border-b-0 md:border-r">
+        <div className="flex size-20 items-center justify-center rounded-md border border-border bg-secondary">
+          <Icon size={36} weight="duotone" />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+        <TemplateFact label="Category" value={CATEGORY_LABELS[template.category]} />
+        <TemplateFact
+          label="Ports"
+          value={
+            template.ports.length > 0
+              ? template.ports.map((port) => `${port.label}:${port.container}`).join(", ")
+              : "None"
+          }
+        />
+        <TemplateFact label="Env fields" value={String(template.env.length)} />
+        <TemplateFact label="Project kind" value="Compose app" />
+      </div>
+    </section>
+  );
+}
+
+function TemplateFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-border bg-background p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 truncate font-mono text-xs text-foreground">{value}</p>
+    </div>
+  );
+}
+
+function MarketplaceEnvGroup({
+  onGenerate,
+  onUpdate,
+  specs,
+  title,
+  values,
+}: {
+  onGenerate: (key: string) => void;
+  onUpdate: (key: string, value: string) => void;
+  specs: MarketplaceTemplate["env"];
+  title: string;
+  values: Record<string, string>;
+}) {
+  if (specs.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="rounded-md border border-border p-3">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h4 className="text-xs font-medium text-foreground">{title}</h4>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {specs.length} fields
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {specs.map((spec) => (
+          <div key={spec.key} className="flex flex-col gap-2">
+            <FormField
+              label={spec.label ?? spec.key}
+              {...(spec.description ? { hint: spec.description } : {})}
+              type={spec.secret ? "password" : "text"}
+              value={values[spec.key] ?? ""}
+              onChange={(event) => onUpdate(spec.key, event.target.value)}
+              required={spec.required ?? false}
+            />
+            {spec.secret ? (
+              <button
+                type="button"
+                onClick={() => onGenerate(spec.key)}
+                className="self-start rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                Generate password
+              </button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PostInstallInstructions({
+  form,
+  template,
+}: {
+  form: InstallFormState;
+  template: MarketplaceTemplate;
+}) {
+  return (
+    <section className="rounded-md border border-border bg-secondary/20 p-4">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        Post-install
+      </h3>
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+        <TemplateFact
+          label="Project"
+          value={form.name.trim() || template.slug}
+        />
+        <TemplateFact
+          label="Domain"
+          value={form.domain.trim() || "Generated from name"}
+        />
+        <TemplateFact
+          label="Primary port"
+          value={
+            template.ports[0]
+              ? `${template.ports[0].label}:${template.ports[0].container}`
+              : "None"
+          }
+        />
+      </div>
+    </section>
+  );
+}
+
+function generatePassword(length = 28): string {
+  const alphabet =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789_-";
+  const bytes = new Uint8Array(length);
+
+  if (window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
 }
