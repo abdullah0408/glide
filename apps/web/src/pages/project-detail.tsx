@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   ChartLine,
+  CheckCircle,
   CircleNotch,
   Copy,
   GitCommit,
@@ -12,6 +13,7 @@ import {
   Play,
   Terminal,
   Trash,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -56,6 +58,51 @@ type ProjectAnalyticsEntry = {
   userAgent: string | null;
   timestamp: string;
 };
+
+type DeploymentTimelineStepId =
+  | "queued"
+  | "cloning"
+  | "building"
+  | "deploying"
+  | "running"
+  | "terminal";
+
+const DEPLOYMENT_TIMELINE_STEPS: Array<{
+  id: DeploymentTimelineStepId;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "queued",
+    label: "Queued",
+    description: "Deployment accepted and waiting for a worker.",
+  },
+  {
+    id: "cloning",
+    label: "Cloning",
+    description: "Repository source is being fetched.",
+  },
+  {
+    id: "building",
+    label: "Building",
+    description: "Image, dependencies, and build command are running.",
+  },
+  {
+    id: "deploying",
+    label: "Deploying",
+    description: "Runtime container and routing are being updated.",
+  },
+  {
+    id: "running",
+    label: "Running",
+    description: "The latest deployment is serving traffic.",
+  },
+  {
+    id: "terminal",
+    label: "Failed/stopped",
+    description: "Deployment ended before becoming active.",
+  },
+];
 
 export function ProjectDetailPage() {
   const { hasPermission } = useAuth();
@@ -330,6 +377,7 @@ export function ProjectDetailPage() {
           <ProjectSettings project={project} />
           {canViewLogs ? (
             <>
+              <DeploymentTimeline deployment={activeDeployment} />
               <DeploymentHistory
                 activeDeploymentId={activeDeploymentId}
                 busyDeploymentId={busyDeploymentId}
@@ -365,6 +413,210 @@ export function ProjectDetailPage() {
       ) : null}
     </>
   );
+}
+
+function DeploymentTimeline({
+  deployment,
+}: {
+  deployment: Deployment | null;
+}) {
+  const [expandedStep, setExpandedStep] =
+    useState<DeploymentTimelineStepId | null>(null);
+  const activeStep = deployment ? timelineActiveStep(deployment.status) : null;
+
+  useEffect(() => {
+    setExpandedStep(activeStep);
+  }, [activeStep, deployment?.id]);
+
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div>
+          <h2 className="text-xs font-semibold text-foreground">
+            Deployment timeline
+          </h2>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {deployment
+              ? `${shortId(deployment.id)} updated ${formatRelativeTime(deployment.updatedAt)}`
+              : "Select a deployment to inspect its progress."}
+          </p>
+        </div>
+        {deployment ? <DeploymentStatusBadge status={deployment.status} /> : null}
+      </header>
+
+      <div className="divide-y divide-border">
+        {DEPLOYMENT_TIMELINE_STEPS.map((step) => {
+          const state = deployment
+            ? timelineStepState(deployment.status, step.id)
+            : "pending";
+          const isExpanded = expandedStep === step.id;
+          const logs = deployment ? logsForTimelineStep(deployment, step.id) : "";
+
+          return (
+            <div key={step.id}>
+              <button
+                type="button"
+                onClick={() => setExpandedStep(isExpanded ? null : step.id)}
+                className="grid w-full grid-cols-[auto_1fr_auto] items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-secondary/40"
+              >
+                <TimelineStepDot state={state} />
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-foreground">
+                      {step.label}
+                    </span>
+                    <span className={timelineStateClassName(state)}>
+                      {timelineStateLabel(state)}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-xs text-muted-foreground">
+                    {step.description}
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                  {isExpanded ? "Hide" : "Logs"}
+                </span>
+              </button>
+              {isExpanded ? (
+                <pre className="max-h-44 overflow-auto border-t border-border bg-black px-4 py-3 font-mono text-[11px] leading-relaxed text-green-400">
+                  {logs || "No logs for this step yet."}
+                </pre>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function TimelineStepDot({
+  state,
+}: {
+  state: "complete" | "active" | "failed" | "stopped" | "pending";
+}) {
+  if (state === "complete") {
+    return (
+      <span className="mt-0.5 flex size-6 items-center justify-center rounded-full bg-chart-2/10 text-chart-2">
+        <CheckCircle size={15} weight="fill" />
+      </span>
+    );
+  }
+
+  if (state === "failed") {
+    return (
+      <span className="mt-0.5 flex size-6 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+        <WarningCircle size={15} weight="fill" />
+      </span>
+    );
+  }
+
+  if (state === "active") {
+    return (
+      <span className="mt-0.5 flex size-6 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <CircleNotch size={15} className="animate-spin" />
+      </span>
+    );
+  }
+
+  return (
+    <span className="mt-0.5 flex size-6 items-center justify-center rounded-full border border-border text-muted-foreground">
+      <span className="size-2 rounded-full bg-current" />
+    </span>
+  );
+}
+
+function timelineActiveStep(
+  status: DeploymentStatus,
+): DeploymentTimelineStepId {
+  if (status === "failed" || status === "stopped") {
+    return "terminal";
+  }
+
+  return status;
+}
+
+function timelineStepState(
+  status: DeploymentStatus,
+  step: DeploymentTimelineStepId,
+): "complete" | "active" | "failed" | "stopped" | "pending" {
+  if (step === "terminal") {
+    if (status === "failed") return "failed";
+    if (status === "stopped") return "stopped";
+    return "pending";
+  }
+
+  if (status === "failed" || status === "stopped") {
+    return "complete";
+  }
+
+  const currentIndex = DEPLOYMENT_TIMELINE_STEPS.findIndex(
+    (item) => item.id === status,
+  );
+  const stepIndex = DEPLOYMENT_TIMELINE_STEPS.findIndex(
+    (item) => item.id === step,
+  );
+
+  if (stepIndex < currentIndex) return "complete";
+  if (stepIndex === currentIndex) return "active";
+  return "pending";
+}
+
+function timelineStateLabel(
+  state: "complete" | "active" | "failed" | "stopped" | "pending",
+): string {
+  if (state === "complete") return "Done";
+  if (state === "active") return "Active";
+  if (state === "failed") return "Failed";
+  if (state === "stopped") return "Stopped";
+  return "Waiting";
+}
+
+function timelineStateClassName(
+  state: "complete" | "active" | "failed" | "stopped" | "pending",
+): string {
+  const base = "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase";
+
+  if (state === "complete") {
+    return `${base} border-chart-2/30 bg-chart-2/10 text-chart-2`;
+  }
+
+  if (state === "active") {
+    return `${base} border-primary/30 bg-primary/10 text-primary`;
+  }
+
+  if (state === "failed") {
+    return `${base} border-destructive/30 bg-destructive/10 text-destructive`;
+  }
+
+  return `${base} border-border text-muted-foreground`;
+}
+
+function logsForTimelineStep(
+  deployment: Deployment,
+  step: DeploymentTimelineStepId,
+): string {
+  const lines = deployment.logs.split(/\r?\n/).filter((line) => line.trim());
+
+  if (step === "terminal") {
+    return [deployment.error, ...lines.slice(-16)].filter(Boolean).join("\n");
+  }
+
+  const keywords: Record<Exclude<DeploymentTimelineStepId, "terminal">, string[]> =
+    {
+      queued: ["queued", "job"],
+      cloning: ["clone", "repository", "git"],
+      building: ["build", "install", "docker", "image"],
+      deploying: ["deploy", "container", "caddy", "route", "port"],
+      running: ["running", "ready", "started", "listening"],
+    };
+  const matching = lines.filter((line) =>
+    keywords[step].some((keyword) =>
+      line.toLowerCase().includes(keyword.toLowerCase()),
+    ),
+  );
+
+  return (matching.length > 0 ? matching : lines).slice(-16).join("\n");
 }
 
 function ProjectSettings({ project }: { project: Project }) {
