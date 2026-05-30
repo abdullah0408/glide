@@ -316,6 +316,16 @@ export function ProjectDetailPage() {
 
   const status: DeploymentStatus = project.latestDeployment?.status ?? "stopped";
   const endpoint = projectUrl(project);
+  const currentDeployment = activeDeployment ?? deployments[0] ?? null;
+  const rollbackCandidate =
+    project.kind === "git"
+      ? deployments.find(
+          (deployment) =>
+            deployment.status === "running" &&
+            Boolean(deployment.commitSha) &&
+            deployment.id !== project.latestDeployment?.id,
+        ) ?? null
+      : null;
 
   return (
     <>
@@ -372,6 +382,17 @@ export function ProjectDetailPage() {
 
       {error ? <FormAlert message={error} /> : null}
 
+      <ProjectControlCenter
+        canDeploy={canDeployProject}
+        currentDeployment={currentDeployment}
+        endpoint={endpoint}
+        isDeploying={isDeploying}
+        project={project}
+        rollbackCandidate={rollbackCandidate}
+        onDeploy={() => void deployProject()}
+        onRollback={(deployment) => void rollbackDeployment(deployment)}
+      />
+
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
         <div className="flex flex-col gap-4">
           <ProjectSettings project={project} />
@@ -412,6 +433,174 @@ export function ProjectDetailPage() {
         />
       ) : null}
     </>
+  );
+}
+
+function ProjectControlCenter({
+  canDeploy,
+  currentDeployment,
+  endpoint,
+  isDeploying,
+  project,
+  rollbackCandidate,
+  onDeploy,
+  onRollback,
+}: {
+  canDeploy: boolean;
+  currentDeployment: Deployment | null;
+  endpoint: string;
+  isDeploying: boolean;
+  project: Project;
+  rollbackCandidate: Deployment | null;
+  onDeploy: () => void;
+  onRollback: (deployment: Deployment) => void;
+}) {
+  const webhookUrl = projectWebhookUrl(project.id);
+
+  return (
+    <section className="rounded-md border border-border bg-background">
+      <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-[1.35fr_1fr] lg:divide-x lg:divide-y-0">
+        <div className="p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <DeploymentStatusBadge
+                  status={currentDeployment?.status ?? "stopped"}
+                />
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {currentDeployment
+                    ? shortId(currentDeployment.id)
+                    : "no deployment"}
+                </span>
+              </div>
+              <a
+                href={endpoint}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 flex min-w-0 items-center gap-2 font-mono text-lg font-semibold text-foreground hover:underline"
+              >
+                <span className="truncate">{endpoint}</span>
+                <ArrowUpRight size={14} className="shrink-0" />
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDeploy ? (
+                <button
+                  type="button"
+                  onClick={onDeploy}
+                  disabled={isDeploying}
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-xs font-medium text-background transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isDeploying ? (
+                    <CircleNotch size={13} className="animate-spin" />
+                  ) : (
+                    <Play size={13} weight="fill" />
+                  )}
+                  Deploy
+                </button>
+              ) : null}
+              {canDeploy ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    rollbackCandidate ? onRollback(rollbackCandidate) : undefined
+                  }
+                  disabled={!rollbackCandidate || isDeploying}
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ArrowClockwise size={13} />
+                  Rollback
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <OverviewMetric
+              label="Branch/ref"
+              value={(currentDeployment?.gitRef ?? project.branch) || "default"}
+            />
+            <OverviewMetric
+              label="Last commit"
+              value={shortSha(currentDeployment?.commitSha ?? null)}
+            />
+            <OverviewMetric
+              label="Runtime"
+              value={
+                currentDeployment?.hostPort
+                  ? `:${currentDeployment.hostPort}`
+                  : `:${project.port}`
+              }
+            />
+            <OverviewMetric
+              label="Updated"
+              value={formatRelativeTime(
+                currentDeployment?.updatedAt ?? project.updatedAt,
+              )}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
+          <ControlValue
+            label="Webhook setup"
+            value={webhookUrl}
+            copyValue={webhookUrl}
+          />
+          <ControlValue
+            label="Domain"
+            value={project.domain}
+            copyValue={endpoint}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function OverviewMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-border bg-secondary/20 p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 truncate font-mono text-xs font-medium text-foreground">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function ControlValue({
+  copyValue,
+  label,
+  value,
+}: {
+  copyValue: string;
+  label: string;
+  value: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(copyValue);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
+
+  return (
+    <div className="min-w-0 p-5">
+      <div className="flex items-center gap-2">
+        <p className="text-[11px] text-muted-foreground">{label}</p>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="ml-auto rounded-sm p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          aria-label={`Copy ${label}`}
+        >
+          <Copy size={12} weight={copied ? "fill" : "regular"} />
+        </button>
+      </div>
+      <p className="mt-2 truncate font-mono text-xs text-foreground">{value}</p>
+    </div>
   );
 }
 
@@ -620,10 +809,7 @@ function logsForTimelineStep(
 }
 
 function ProjectSettings({ project }: { project: Project }) {
-  const webhookUrl =
-    typeof window === "undefined"
-      ? `/api/projects/${project.id}/webhooks/github`
-      : `${window.location.origin}/api/projects/${project.id}/webhooks/github`;
+  const webhookUrl = projectWebhookUrl(project.id);
 
   return (
     <section className="rounded-md border border-border bg-background p-5">
@@ -653,6 +839,14 @@ function ProjectSettings({ project }: { project: Project }) {
       ) : null}
     </section>
   );
+}
+
+function projectWebhookUrl(projectId: string): string {
+  if (typeof window === "undefined") {
+    return `/api/projects/${projectId}/webhooks/github`;
+  }
+
+  return `${window.location.origin}/api/projects/${projectId}/webhooks/github`;
 }
 
 function DeploymentHistory({
