@@ -63,6 +63,16 @@ type GithubSettingsSummary = {
   connectorConnected: boolean;
 };
 
+type ProjectCreateStep = "repository" | "build" | "environment" | "domain" | "review";
+
+const CREATE_STEPS: Array<{ id: ProjectCreateStep; label: string }> = [
+  { id: "repository", label: "Repository" },
+  { id: "build", label: "Build" },
+  { id: "environment", label: "Env" },
+  { id: "domain", label: "Domain" },
+  { id: "review", label: "Review" },
+];
+
 const emptyForm: ProjectFormState = {
   name: "",
   repositoryUrl: "",
@@ -396,6 +406,8 @@ function CreateProjectDialog({
   const [repoSearch, setRepoSearch] = useState("");
   const [showRepoPicker, setShowRepoPicker] = useState(false);
   const [githubAvailable, setGithubAvailable] = useState(false);
+  const [activeStep, setActiveStep] =
+    useState<ProjectCreateStep>("repository");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
@@ -455,8 +467,13 @@ function CreateProjectDialog({
     }));
   }
 
-  async function detectFramework() {
-    if (!canDetect || isDetecting) {
+  async function detectFramework(repositoryUrl = form.repositoryUrl.trim()) {
+    if (
+      !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(
+        repositoryUrl,
+      ) ||
+      isDetecting
+    ) {
       return;
     }
 
@@ -468,7 +485,7 @@ function CreateProjectDialog({
         "/projects/detect-framework",
         {
           method: "POST",
-          body: JSON.stringify({ repositoryUrl: form.repositoryUrl.trim() }),
+          body: JSON.stringify({ repositoryUrl }),
         },
       );
 
@@ -511,13 +528,56 @@ function CreateProjectDialog({
       ...current,
       name: current.name || repo.name,
       repositoryUrl: repo.cloneUrl,
+      branch: current.branch || repo.defaultBranch,
     }));
     setDetection(null);
     setShowRepoPicker(false);
+    void detectFramework(repo.cloneUrl);
+  }
+
+  function stepIndex(step: ProjectCreateStep): number {
+    return CREATE_STEPS.findIndex((item) => item.id === step);
+  }
+
+  function goToNextStep() {
+    const index = stepIndex(activeStep);
+    const next = CREATE_STEPS[index + 1]?.id;
+
+    if (next) {
+      setActiveStep(next);
+    }
+  }
+
+  function goToPreviousStep() {
+    const index = stepIndex(activeStep);
+    const previous = CREATE_STEPS[index - 1]?.id;
+
+    if (previous) {
+      setActiveStep(previous);
+    }
+  }
+
+  function stepCanContinue(): boolean {
+    if (activeStep === "repository") {
+      return Boolean(form.repositoryUrl.trim());
+    }
+
+    if (activeStep === "build") {
+      return Boolean(form.name.trim());
+    }
+
+    return true;
   }
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (activeStep !== "review") {
+      if (stepCanContinue()) {
+        goToNextStep();
+      }
+      return;
+    }
 
     if (isSubmitting) {
       return;
@@ -566,160 +626,270 @@ function CreateProjectDialog({
           </button>
         </header>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_auto]">
-          <FormField
-            label="GitHub repository"
-            value={form.repositoryUrl}
-            onChange={(event) => {
-              updateField("repositoryUrl", event.target.value);
-              setDetection(null);
-            }}
-            placeholder="https://github.com/owner/repo"
-            required
-          />
-          {githubAvailable ? (
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={() => void loadGithubRepos()}
-                disabled={isLoadingRepos}
-                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
-              >
-                {isLoadingRepos ? (
-                  <CircleNotch size={14} className="animate-spin" />
-                ) : (
-                  <GithubLogo size={14} />
-                )}
-                Choose
-              </button>
-            </div>
-          ) : null}
-          <div className="flex items-end">
-            <button
-              type="button"
-              onClick={() => void detectFramework()}
-              disabled={!canDetect || isDetecting}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
-            >
-              {isDetecting ? (
-                <CircleNotch size={14} className="animate-spin" />
-              ) : (
-                <Sparkle size={14} />
-              )}
-              Detect
-            </button>
-          </div>
-        </div>
+        <CreateProjectStepper activeStep={activeStep} />
 
-        {showRepoPicker ? (
-          <GithubRepoPicker
-            isLoading={isLoadingRepos}
-            repos={repos}
-            search={repoSearch}
-            onClose={() => setShowRepoPicker(false)}
-            onSearch={setRepoSearch}
-            onSelect={selectRepo}
-          />
+        {activeStep === "repository" ? (
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_auto]">
+              <FormField
+                label="GitHub repository"
+                value={form.repositoryUrl}
+                onChange={(event) => {
+                  updateField("repositoryUrl", event.target.value);
+                  setDetection(null);
+                }}
+                placeholder="https://github.com/owner/repo"
+                required
+              />
+              {githubAvailable ? (
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => void loadGithubRepos()}
+                    disabled={isLoadingRepos}
+                    className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+                  >
+                    {isLoadingRepos ? (
+                      <CircleNotch size={14} className="animate-spin" />
+                    ) : (
+                      <GithubLogo size={14} />
+                    )}
+                    Choose
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={() => void detectFramework()}
+                  disabled={!canDetect || isDetecting}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+                >
+                  {isDetecting ? (
+                    <CircleNotch size={14} className="animate-spin" />
+                  ) : (
+                    <Sparkle size={14} />
+                  )}
+                  Detect
+                </button>
+              </div>
+            </div>
+
+            {showRepoPicker ? (
+              <GithubRepoPicker
+                isLoading={isLoadingRepos}
+                repos={repos}
+                search={repoSearch}
+                onClose={() => setShowRepoPicker(false)}
+                onSearch={setRepoSearch}
+                onSelect={selectRepo}
+              />
+            ) : null}
+
+            {detection ? <DetectionSummary detection={detection} /> : null}
+          </>
         ) : null}
 
-        {detection ? <DetectionSummary detection={detection} /> : null}
+        {activeStep === "build" ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <FormField
+              label="Name"
+              value={form.name}
+              onChange={(event) => updateField("name", event.target.value)}
+              placeholder="my-app"
+              required
+            />
+            <FormField
+              label="Root directory"
+              value={form.rootDirectory}
+              onChange={(event) =>
+                updateField("rootDirectory", event.target.value)
+              }
+              placeholder="."
+            />
+            <FormField
+              label="Branch or ref"
+              value={form.branch}
+              onChange={(event) => updateField("branch", event.target.value)}
+              placeholder="main"
+              hint="Optional. Empty deploys the repository default branch."
+            />
+            <FormField
+              label="Build command"
+              value={form.buildCommand}
+              onChange={(event) => updateField("buildCommand", event.target.value)}
+              placeholder="npm run build"
+            />
+            <FormField
+              label="Start command"
+              value={form.startCommand}
+              onChange={(event) => updateField("startCommand", event.target.value)}
+              placeholder="npm run start"
+            />
+            <FormField
+              label="Container port"
+              type="number"
+              min={1}
+              max={65535}
+              value={form.port}
+              onChange={(event) => updateField("port", event.target.value)}
+              placeholder="3000"
+            />
+          </div>
+        ) : null}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <FormField
-            label="Name"
-            value={form.name}
-            onChange={(event) => updateField("name", event.target.value)}
-            placeholder="my-app"
-            required
-          />
-          <FormField
-            label="Root directory"
-            value={form.rootDirectory}
-            onChange={(event) =>
-              updateField("rootDirectory", event.target.value)
-            }
-            placeholder="."
-          />
-          <FormField
-            label="Branch or ref"
-            value={form.branch}
-            onChange={(event) => updateField("branch", event.target.value)}
-            placeholder="main"
-            hint="Optional. Empty deploys the repository default branch."
-          />
-          <FormField
-            label="Build command"
-            value={form.buildCommand}
-            onChange={(event) => updateField("buildCommand", event.target.value)}
-            placeholder="npm run build"
-          />
-          <FormField
-            label="Start command"
-            value={form.startCommand}
-            onChange={(event) => updateField("startCommand", event.target.value)}
-            placeholder="npm run start"
-          />
-          <FormField
-            label="Container port"
-            type="number"
-            min={1}
-            max={65535}
-            value={form.port}
-            onChange={(event) => updateField("port", event.target.value)}
-            placeholder="3000"
-          />
-          <FormField
-            label="Domain"
-            value={form.domain}
-            onChange={(event) => updateField("domain", event.target.value)}
-            placeholder="app.example.com"
-            hint="Optional. Glide generates one when left blank."
-          />
-        </div>
+        {activeStep === "environment" ? (
+          <div className="flex flex-col gap-2">
+            <label
+              htmlFor="project-env"
+              className="text-sm font-medium leading-none text-foreground"
+            >
+              Environment variables
+            </label>
+            <textarea
+              id="project-env"
+              rows={9}
+              value={form.environmentVariables}
+              onChange={(event) =>
+                updateField("environmentVariables", event.target.value)
+              }
+              placeholder={"KEY=value\nNEXT_PUBLIC_API_URL=https://example.com"}
+              className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Blank lines and lines starting with # are ignored.
+            </p>
+          </div>
+        ) : null}
 
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="project-env"
-            className="text-sm font-medium leading-none text-foreground"
-          >
-            Environment variables
-          </label>
-          <textarea
-            id="project-env"
-            rows={4}
-            value={form.environmentVariables}
-            onChange={(event) =>
-              updateField("environmentVariables", event.target.value)
-            }
-            placeholder={"KEY=value\nNEXT_PUBLIC_API_URL=https://example.com"}
-            className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
-          />
-        </div>
+        {activeStep === "domain" ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <FormField
+              label="Domain"
+              value={form.domain}
+              onChange={(event) => updateField("domain", event.target.value)}
+              placeholder="app.example.com"
+              hint="Optional. Glide generates one when left blank."
+            />
+            <ReviewItem
+              label="Generated domain"
+              value={form.domain.trim() || `${form.name.trim() || "app"}.localhost`}
+            />
+          </div>
+        ) : null}
+
+        {activeStep === "review" ? (
+          <ProjectCreateReview detection={detection} form={form} />
+        ) : null}
 
         {error ? <FormAlert message={error} /> : null}
 
         <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
           <button
             type="button"
-            onClick={onClose}
+            onClick={activeStep === "repository" ? onClose : goToPreviousStep}
             className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
           >
-            Cancel
+            {activeStep === "repository" ? "Cancel" : "Back"}
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !stepCanContinue()}
             className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isSubmitting ? (
-              <CircleNotch size={14} className="animate-spin" />
-            ) : (
-              <Plus size={14} weight="bold" />
-            )}
-            Create and Deploy
+            {activeStep === "review" ? (
+              isSubmitting ? (
+                <CircleNotch size={14} className="animate-spin" />
+              ) : (
+                <Plus size={14} weight="bold" />
+              )
+            ) : null}
+            {activeStep === "review" ? "Create and Deploy" : "Continue"}
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function CreateProjectStepper({
+  activeStep,
+}: {
+  activeStep: ProjectCreateStep;
+}) {
+  const activeIndex = CREATE_STEPS.findIndex((step) => step.id === activeStep);
+
+  return (
+    <ol className="grid grid-cols-5 gap-1 rounded-md border border-border bg-secondary/20 p-1">
+      {CREATE_STEPS.map((step, index) => {
+        const isActive = step.id === activeStep;
+        const isComplete = index < activeIndex;
+
+        return (
+          <li
+            key={step.id}
+            className={[
+              "rounded-sm px-2 py-2 text-center text-[11px] font-medium",
+              isActive
+                ? "bg-background text-foreground shadow-xs"
+                : isComplete
+                  ? "text-foreground"
+                  : "text-muted-foreground",
+            ].join(" ")}
+          >
+            {step.label}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function ProjectCreateReview({
+  detection,
+  form,
+}: {
+  detection: FrameworkDetectionResult | null;
+  form: ProjectFormState;
+}) {
+  return (
+    <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <ReviewItem label="Repository" value={form.repositoryUrl || "Missing"} />
+      <ReviewItem label="Project name" value={form.name || "Missing"} />
+      <ReviewItem label="Branch/ref" value={form.branch || "Default branch"} />
+      <ReviewItem label="Root directory" value={form.rootDirectory || "."} />
+      <ReviewItem
+        label="Framework"
+        value={detection?.framework?.name ?? "Not detected"}
+      />
+      <ReviewItem
+        label="Package manager"
+        value={detection?.packageManager ?? "Unknown"}
+      />
+      <ReviewItem label="Build command" value={form.buildCommand || "Default"} />
+      <ReviewItem label="Start command" value={form.startCommand || "Default"} />
+      <ReviewItem label="Container port" value={form.port || "3000"} />
+      <ReviewItem label="Domain" value={form.domain || "Generated"} />
+      <ReviewItem
+        label="Environment"
+        value={
+          form.environmentVariables.trim()
+            ? `${form.environmentVariables
+                .split("\n")
+                .filter((line) => line.trim() && !line.trim().startsWith("#"))
+                .length} variables`
+            : "No variables"
+        }
+      />
+    </section>
+  );
+}
+
+function ReviewItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-border bg-secondary/20 p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 truncate font-mono text-xs text-foreground">{value}</p>
     </div>
   );
 }
