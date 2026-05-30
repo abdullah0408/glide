@@ -25,6 +25,7 @@ type GitHubRepositoryResponse = {
   default_branch: string;
   clone_url: string;
   html_url: string;
+  updated_at: string;
   owner: {
     login: string;
   };
@@ -43,6 +44,7 @@ export type NormalizedRepo = {
   defaultBranch: string;
   cloneUrl: string;
   htmlUrl: string;
+  updatedAt: string;
 };
 
 function requiredEnv(name: string): string {
@@ -112,6 +114,7 @@ function normalizeRepo(repo: GitHubRepositoryResponse): NormalizedRepo {
     defaultBranch: repo.default_branch,
     cloneUrl: repo.clone_url,
     htmlUrl: repo.html_url,
+    updatedAt: repo.updated_at,
   };
 }
 

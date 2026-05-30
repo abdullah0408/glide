@@ -32,6 +32,7 @@ export type GithubRepo = {
   defaultBranch: string;
   cloneUrl: string;
   htmlUrl: string;
+  updatedAt: string;
 };
 
 export type UpdateGithubSettingsInput = {

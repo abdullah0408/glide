@@ -22,6 +22,7 @@ type GitHubRepositoryResponse = {
   default_branch: string;
   clone_url: string;
   html_url: string;
+  updated_at: string;
   owner: {
     login: string;
   };
@@ -63,6 +64,7 @@ function normalizeGitHubRepo(row: GitHubRepositoryResponse): GithubRepo {
     defaultBranch: row.default_branch,
     cloneUrl: row.clone_url,
     htmlUrl: row.html_url,
+    updatedAt: row.updated_at,
   };
 }
 

@@ -55,6 +55,7 @@ type GithubRepo = {
   defaultBranch: string;
   cloneUrl: string;
   htmlUrl: string;
+  updatedAt: string;
 };
 
 type GithubSettingsSummary = {
@@ -952,7 +953,13 @@ function GithubRepoPicker({
   const query = search.trim().toLowerCase();
   const filtered = query
     ? repos.filter((repo) =>
-        [repo.fullName, repo.defaultBranch, repo.private ? "private" : "public"]
+        [
+          repo.owner,
+          repo.name,
+          repo.fullName,
+          repo.defaultBranch,
+          repo.private ? "private" : "public",
+        ]
           .join(" ")
           .toLowerCase()
           .includes(query),
@@ -1012,20 +1019,34 @@ function GithubRepoPicker({
               type="button"
               onClick={() => onSelect(repo)}
               className={[
-                "flex w-full items-center gap-3 border-border px-3 py-2 text-left transition-colors hover:bg-secondary/60",
+                "grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 border-border px-3 py-2 text-left transition-colors hover:bg-secondary/60",
                 index > 0 ? "border-t" : "",
               ].join(" ")}
             >
               <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground">
                 {repo.private ? <Lock size={14} /> : <GithubLogo size={14} />}
               </span>
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0">
                 <span className="block truncate text-sm font-medium text-foreground">
                   {repo.fullName}
                 </span>
-                <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                  {repo.private ? "private" : "public"} / {repo.defaultBranch}
+                <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="rounded-sm border border-border px-1.5 py-0.5">
+                    {repo.private ? "Private" : "Public"}
+                  </span>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5">
+                    {repo.owner}
+                  </span>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono">
+                    {repo.defaultBranch}
+                  </span>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5">
+                    {formatRelativeTime(repo.updatedAt)}
+                  </span>
                 </span>
+              </span>
+              <span className="rounded-md bg-foreground px-3 py-1.5 text-[11px] font-medium text-background">
+                Deploy
               </span>
             </button>
           ))
