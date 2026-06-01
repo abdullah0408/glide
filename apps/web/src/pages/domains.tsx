@@ -30,6 +30,7 @@ import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
 type DomainDialogState = { mode: "create" } | { mode: "edit"; domain: Domain };
+type DomainWizardStep = "domain" | "dns" | "ssl" | "assign";
 
 type DnsState = {
   isLoading: boolean;
@@ -38,6 +39,12 @@ type DnsState = {
 };
 
 const POLL_INTERVAL_MS = 5000;
+const DOMAIN_WIZARD_STEPS: Array<{ id: DomainWizardStep; label: string }> = [
+  { id: "domain", label: "Domain" },
+  { id: "dns", label: "DNS" },
+  { id: "ssl", label: "SSL" },
+  { id: "assign", label: "Project" },
+];
 
 export function DomainsPage() {
   const { hasPermission } = useAuth();
@@ -182,7 +189,10 @@ export function DomainsPage() {
     return { assigned, active, needsConfig, total: domains.length };
   }, [domains]);
 
-  async function createDomain(domain: string, projectId: string | null) {
+  async function createDomain(
+    domain: string,
+    projectId: string | null,
+  ): Promise<Domain> {
     const created = await apiFetch<Domain>("/domains", {
       method: "POST",
       body: JSON.stringify({ domain, projectId }),
@@ -196,6 +206,7 @@ export function DomainsPage() {
     });
     await loadData({ silent: true });
     await loadDnsInstructions(created.id, { force: true });
+    return created;
   }
 
   async function assignProject(domainId: string, projectId: string | null) {
@@ -845,10 +856,21 @@ function DomainDialog({
     projectId: string | null,
   ) => Promise<void>;
   onClose: () => void;
-  onCreateDomain: (domain: string, projectId: string | null) => Promise<void>;
+  onCreateDomain: (
+    domain: string,
+    projectId: string | null,
+  ) => Promise<Domain>;
   onSelectDomain: (domainId: string) => void;
 }) {
   const editingDomain = state.mode === "edit" ? state.domain : null;
+  const [activeStep, setActiveStep] = useState<DomainWizardStep>(
+    state.mode === "edit" ? "assign" : "domain",
+  );
+  const [wizardDomain, setWizardDomain] = useState<Domain | null>(
+    editingDomain,
+  );
+  const [wizardDns, setWizardDns] = useState<DomainDnsInstructions | null>(null);
+  const [isCheckingDns, setIsCheckingDns] = useState(false);
   const [domainValue, setDomainValue] = useState(editingDomain?.domain ?? "");
   const [projectId, setProjectId] = useState(editingDomain?.projectId ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -869,6 +891,61 @@ function DomainDialog({
     Boolean(existingDomain?.projectId) &&
     existingDomain?.projectId === (projectId || null);
 
+  async function loadWizardDns(domainId: string) {
+    const instructions = await apiFetch<DomainDnsInstructions>(
+      `/domains/${domainId}/dns-records`,
+    );
+    setWizardDns(instructions);
+  }
+
+  async function checkWizardDns(): Promise<boolean> {
+    if (!wizardDomain || isCheckingDns) {
+      return false;
+    }
+
+    setError(null);
+    setIsCheckingDns(true);
+
+    try {
+      const updated = await apiFetch<Domain>(
+        `/domains/${wizardDomain.id}/retry`,
+        { method: "POST" },
+      );
+      setWizardDomain(updated);
+      await loadWizardDns(updated.id);
+      onSelectDomain(updated.id);
+      return true;
+    } catch (err) {
+      setError(errorMessage(err, "Unable to check DNS."));
+      return false;
+    } finally {
+      setIsCheckingDns(false);
+    }
+  }
+
+  async function refreshWizardStatus(): Promise<boolean> {
+    if (!wizardDomain || isCheckingDns) {
+      return false;
+    }
+
+    setError(null);
+    setIsCheckingDns(true);
+
+    try {
+      const updated = await apiFetch<Domain>(
+        `/domains/${wizardDomain.id}/status`,
+      );
+      setWizardDomain(updated);
+      onSelectDomain(updated.id);
+      return true;
+    } catch (err) {
+      setError(errorMessage(err, "Unable to refresh domain status."));
+      return false;
+    } finally {
+      setIsCheckingDns(false);
+    }
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) return;
@@ -887,14 +964,44 @@ function DomainDialog({
     setIsSubmitting(true);
 
     try {
-      if (existingDomain) {
+      if (state.mode === "create" && activeStep === "domain") {
+        const nextDomain =
+          existingDomain ??
+          (await onCreateDomain(normalizedDomain, null));
+
+        setWizardDomain(nextDomain);
+        setProjectId(nextDomain.projectId ?? "");
+        onSelectDomain(nextDomain.id);
+        await loadWizardDns(nextDomain.id);
+        setActiveStep("dns");
+        return;
+      }
+
+      if (state.mode === "create" && activeStep === "dns") {
+        if (await checkWizardDns()) {
+          setActiveStep("ssl");
+        }
+        return;
+      }
+
+      if (state.mode === "create" && activeStep === "ssl") {
+        if (await refreshWizardStatus()) {
+          setActiveStep("assign");
+        }
+        return;
+      }
+
+      if (existingDomain || wizardDomain) {
+        const targetDomain = wizardDomain ?? existingDomain;
         const nextProjectId = projectId || null;
 
-        if (nextProjectId !== existingDomain.projectId) {
-          await onAssignProject(existingDomain.id, nextProjectId);
+        if (targetDomain && nextProjectId !== targetDomain.projectId) {
+          await onAssignProject(targetDomain.id, nextProjectId);
         }
 
-        onSelectDomain(existingDomain.id);
+        if (targetDomain) {
+          onSelectDomain(targetDomain.id);
+        }
       } else {
         await onCreateDomain(normalizedDomain, projectId || null);
       }
@@ -919,7 +1026,9 @@ function DomainDialog({
               {state.mode === "create" ? "Add Domain" : "Edit Domain"}
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Domains can stay unassigned or point to any existing project.
+              {state.mode === "create"
+                ? "Create the hostname, verify DNS, confirm SSL, then attach it."
+                : "Domains can stay unassigned or point to any existing project."}
             </p>
           </div>
           <button
@@ -932,41 +1041,66 @@ function DomainDialog({
           </button>
         </header>
 
-        <div className="flex flex-col gap-2">
-          <label htmlFor="domain-name" className="text-sm font-medium">
-            Domain
-          </label>
-          <input
-            id="domain-name"
-            type="text"
-            value={domainValue}
-            onChange={(event) => setDomainValue(event.target.value)}
-            disabled={state.mode === "edit"}
-            placeholder="app.example.com"
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
+        {state.mode === "create" ? (
+          <DomainWizardStepper activeStep={activeStep} />
+        ) : null}
+
+        {state.mode === "edit" || activeStep === "domain" ? (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="domain-name" className="text-sm font-medium">
+              Domain
+            </label>
+            <input
+              id="domain-name"
+              type="text"
+              value={domainValue}
+              onChange={(event) => setDomainValue(event.target.value)}
+              disabled={state.mode === "edit"}
+              placeholder="app.example.com"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
+            />
+          </div>
+        ) : null}
+
+        {state.mode === "create" && activeStep === "dns" ? (
+          <DomainWizardDnsStep
+            dns={wizardDns}
+            domain={wizardDomain}
+            isChecking={isCheckingDns}
+            onCheck={() => void checkWizardDns()}
           />
-        </div>
+        ) : null}
 
-        <div className="flex flex-col gap-2">
-          <label htmlFor="project-id" className="text-sm font-medium">
-            Project
-          </label>
-          <select
-            id="project-id"
-            value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
-          >
-            <option value="">Unassigned</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {state.mode === "create" && activeStep === "ssl" ? (
+          <DomainWizardSslStep
+            domain={wizardDomain}
+            isChecking={isCheckingDns}
+            onRefresh={() => void refreshWizardStatus()}
+          />
+        ) : null}
 
-        {existingDomain && state.mode === "create" ? (
+        {activeStep === "assign" ? (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="project-id" className="text-sm font-medium">
+              Project
+            </label>
+            <select
+              id="project-id"
+              value={projectId}
+              onChange={(event) => setProjectId(event.target.value)}
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+            >
+              <option value="">Unassigned</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
+        {existingDomain && state.mode === "create" && activeStep === "domain" ? (
           <StatusBanner
             tone={isMoving ? "warning" : "default"}
             title="Domain already exists"
@@ -979,7 +1113,7 @@ function DomainDialog({
           />
         ) : null}
 
-        {isWildcard ? (
+        {isWildcard && activeStep === "domain" ? (
           <StatusBanner
             tone="error"
             title="Wildcard not supported"
@@ -994,23 +1128,183 @@ function DomainDialog({
         <div className="flex items-center justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={
+              state.mode === "create" && activeStep !== "domain"
+                ? () => setActiveStep(previousDomainStep(activeStep))
+                : onClose
+            }
             className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
           >
-            Cancel
+            {state.mode === "create" && activeStep !== "domain"
+              ? "Back"
+              : "Cancel"}
           </button>
           <button
             type="submit"
-            disabled={isSubmitting || !normalizedDomain}
+            disabled={
+              isSubmitting ||
+              isCheckingDns ||
+              (activeStep === "domain" && !normalizedDomain)
+            }
             className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isSubmitting ? (
+            {isSubmitting || isCheckingDns ? (
               <CircleNotch size={14} className="animate-spin" />
             ) : null}
-            {submitLabel({ existingDomain, isMoving, projectId, state })}
+            {domainWizardSubmitLabel({
+              activeStep,
+              existingDomain,
+              isMoving,
+              projectId,
+              state,
+            })}
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function DomainWizardStepper({
+  activeStep,
+}: {
+  activeStep: DomainWizardStep;
+}) {
+  const activeIndex = DOMAIN_WIZARD_STEPS.findIndex(
+    (step) => step.id === activeStep,
+  );
+
+  return (
+    <ol className="grid grid-cols-4 gap-1 rounded-md border border-border bg-secondary/20 p-1">
+      {DOMAIN_WIZARD_STEPS.map((step, index) => (
+        <li
+          key={step.id}
+          className={cn(
+            "rounded-sm px-2 py-2 text-center text-[11px] font-medium",
+            step.id === activeStep
+              ? "bg-background text-foreground shadow-xs"
+              : index < activeIndex
+                ? "text-foreground"
+                : "text-muted-foreground",
+          )}
+        >
+          {step.label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function DomainWizardDnsStep({
+  dns,
+  domain,
+  isChecking,
+  onCheck,
+}: {
+  dns: DomainDnsInstructions | null;
+  domain: Domain | null;
+  isChecking: boolean;
+  onCheck: () => void;
+}) {
+  return (
+    <section className="flex flex-col gap-3 rounded-md border border-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-medium text-foreground">DNS record</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {domain?.domain ?? "Domain"} should point to Glide.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onCheck}
+          disabled={!domain || isChecking}
+          className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isChecking ? (
+            <CircleNotch size={13} className="animate-spin" />
+          ) : (
+            <ArrowClockwise size={13} />
+          )}
+          Check DNS
+        </button>
+      </div>
+      {dns ? (
+        <div className="rounded-md border border-border">
+          {dns.records.map((record) => (
+            <div
+              key={`${record.type}-${record.name}`}
+              className="grid grid-cols-[64px_1fr] gap-3 border-b border-border px-3 py-2 last:border-b-0"
+            >
+              <span className="font-mono text-xs font-semibold text-foreground">
+                {record.type}
+              </span>
+              <span className="min-w-0 font-mono text-xs text-muted-foreground">
+                <span className="block truncate">{record.name}</span>
+                <span className="block truncate text-foreground">
+                  {record.value}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          DNS instructions will appear after the domain is created.
+        </p>
+      )}
+      <DomainStatusPill status={domain?.status ?? "pending"} />
+    </section>
+  );
+}
+
+function DomainWizardSslStep({
+  domain,
+  isChecking,
+  onRefresh,
+}: {
+  domain: Domain | null;
+  isChecking: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <section className="grid grid-cols-1 gap-3 rounded-md border border-border p-4 md:grid-cols-2">
+      <WizardStatusBox
+        label="DNS"
+        value={domain?.dnsResolved ? "Resolved" : "Pending"}
+      />
+      <WizardStatusBox
+        label="SSL"
+        value={domain?.sslStatus ?? "pending"}
+      />
+      <WizardStatusBox
+        label="HTTPS"
+        value={domain?.httpsReachable ? "Reachable" : "Pending"}
+      />
+      <div className="flex items-end">
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={!domain || isChecking}
+          className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isChecking ? (
+            <CircleNotch size={13} className="animate-spin" />
+          ) : (
+            <ArrowClockwise size={13} />
+          )}
+          Refresh state
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function WizardStatusBox({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-border bg-secondary/20 p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 font-mono text-xs text-foreground">{value}</p>
     </div>
   );
 }
@@ -1267,6 +1561,43 @@ function submitLabel({
   }
 
   return "Add Domain";
+}
+
+function previousDomainStep(step: DomainWizardStep): DomainWizardStep {
+  const index = DOMAIN_WIZARD_STEPS.findIndex((item) => item.id === step);
+  return DOMAIN_WIZARD_STEPS[Math.max(0, index - 1)]?.id ?? "domain";
+}
+
+function domainWizardSubmitLabel({
+  activeStep,
+  existingDomain,
+  isMoving,
+  projectId,
+  state,
+}: {
+  activeStep: DomainWizardStep;
+  existingDomain: Domain | null;
+  isMoving: boolean;
+  projectId: string;
+  state: DomainDialogState;
+}): string {
+  if (state.mode === "edit") {
+    return submitLabel({ existingDomain, isMoving, projectId, state });
+  }
+
+  if (activeStep === "domain") {
+    return existingDomain ? "Open Domain" : "Create Domain";
+  }
+
+  if (activeStep === "dns") {
+    return "Check DNS";
+  }
+
+  if (activeStep === "ssl") {
+    return "Confirm SSL";
+  }
+
+  return projectId ? "Assign Domain" : "Finish";
 }
 
 function errorMessage(error: unknown, fallback: string): string {
