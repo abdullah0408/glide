@@ -1,4 +1,4 @@
-import type { Domain, Permission, Project } from "@glide/shared";
+import type { Domain, Permission, Project, UserRole } from "@glide/shared";
 import {
   ArrowUpRight,
   CaretRight,
@@ -46,12 +46,32 @@ type Health = {
   status: string;
 };
 
+type ManagedUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type RecentIssue = {
   id: string;
   source: string;
   severity: "error" | "warning";
   message: string;
   time: string;
+};
+
+type ActivityItem = {
+  id: string;
+  icon: PhosphorIcon;
+  title: string;
+  detail: string;
+  time: string;
+  timestamp: string;
+  to: string;
+  tone?: "positive" | "negative" | "warning";
 };
 
 const quickActions: {
@@ -82,6 +102,7 @@ export function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
+  const [users, setUsers] = useState<ManagedUser[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -91,11 +112,13 @@ export function DashboardPage() {
       const canViewProjects = hasPermission("projects:view");
       const canViewDomains = hasPermission("domains:view");
       const canViewLogs = hasPermission("logs:view");
-      const [nextProjects, nextDomains, nextHealth] = await Promise.all([
+      const canViewUsers = hasPermission("users:view");
+      const [nextProjects, nextDomains, nextUsers, nextHealth] = await Promise.all([
         canViewProjects
           ? apiFetch<Project[]>("/projects")
           : Promise.resolve([]),
         canViewDomains ? apiFetch<Domain[]>("/domains") : Promise.resolve([]),
+        canViewUsers ? apiFetch<ManagedUser[]>("/users") : Promise.resolve([]),
         apiFetch<Health>("/health").catch(() => null),
       ]);
 
@@ -106,6 +129,7 @@ export function DashboardPage() {
       setProjects(nextProjects);
       setDomains(nextDomains);
       setDeployments(nextDeployments);
+      setUsers(nextUsers);
       setHealth(nextHealth);
       setError(null);
     } catch (err) {
@@ -139,6 +163,10 @@ export function DashboardPage() {
   const recentIssues = useMemo(
     () => buildRecentIssues(deployments, domains).slice(0, 5),
     [deployments, domains],
+  );
+  const activityItems = useMemo(
+    () => buildActivityFeed({ deployments, domains, projects, users }).slice(0, 8),
+    [deployments, domains, projects, users],
   );
 
   return (
@@ -221,6 +249,7 @@ export function DashboardPage() {
           <RecentDeployments rows={deployments.slice(0, 6)} />
         </div>
         <div className="flex flex-col gap-6">
+          <ActivityFeed rows={activityItems} />
           <SystemStatus
             health={health}
             projects={projects.length}
@@ -233,6 +262,68 @@ export function DashboardPage() {
 
       <DomainsPreview domains={domains.slice(0, 5)} />
     </>
+  );
+}
+
+function ActivityFeed({ rows }: { rows: ActivityItem[] }) {
+  return (
+    <section className="flex flex-col overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <Pulse size={14} className="text-muted-foreground" />
+        <h2 className="text-xs font-semibold text-foreground">Activity feed</h2>
+      </header>
+
+      {rows.length === 0 ? (
+        <EmptyState message="No activity yet." />
+      ) : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <ActivityEntry key={row.id} row={row} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ActivityEntry({ row }: { row: ActivityItem }) {
+  const Icon = row.icon;
+  const toneClass =
+    row.tone === "positive"
+      ? "bg-chart-2/10 text-chart-2"
+      : row.tone === "negative"
+        ? "bg-destructive/10 text-destructive"
+        : row.tone === "warning"
+          ? "bg-yellow-500/10 text-yellow-500"
+          : "bg-secondary text-muted-foreground";
+
+  return (
+    <li className="border-b border-border last:border-b-0">
+      <Link
+        to={row.to}
+        className="grid grid-cols-[auto_1fr_auto] gap-3 px-4 py-3 transition-colors hover:bg-secondary/40"
+      >
+        <span
+          className={cn(
+            "mt-0.5 flex size-7 items-center justify-center rounded-md",
+            toneClass,
+          )}
+        >
+          <Icon size={14} />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-xs font-medium text-foreground">
+            {row.title}
+          </span>
+          <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+            {row.detail}
+          </span>
+        </span>
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+          {row.time}
+        </span>
+      </Link>
+    </li>
   );
 }
 
@@ -508,4 +599,94 @@ function buildRecentIssues(
     }));
 
   return [...failedDeployments, ...domainIssues];
+}
+
+function buildActivityFeed({
+  deployments,
+  domains,
+  projects,
+  users,
+}: {
+  deployments: DeploymentWithProject[];
+  domains: Domain[];
+  projects: Project[];
+  users: ManagedUser[];
+}): ActivityItem[] {
+  const projectCreated = projects.map((project) => ({
+    id: `project:${project.id}`,
+    icon: FolderSimple,
+    title: "Project created",
+    detail: project.name,
+    time: formatRelativeTime(project.createdAt),
+    timestamp: project.createdAt,
+    to: `/projects/${project.id}`,
+  }));
+  const marketplaceInstalled = projects
+    .filter((project) => project.templateSlug)
+    .map((project) => ({
+      id: `marketplace:${project.id}`,
+      icon: Storefront,
+      title: "Marketplace app installed",
+      detail: `${project.templateSlug} / ${project.name}`,
+      time: formatRelativeTime(project.createdAt),
+      timestamp: project.createdAt,
+      to: `/projects/${project.id}`,
+      tone: "positive" as const,
+    }));
+  const deploymentEvents = deployments
+    .filter((deployment) =>
+      ["running", "failed", "stopped"].includes(deployment.status),
+    )
+    .map((deployment) => ({
+      id: `deployment:${deployment.id}:${deployment.status}`,
+      icon: deployment.status === "failed" ? Warning : Cloud,
+      title:
+        deployment.status === "running"
+          ? "Deployment succeeded"
+          : deployment.status === "failed"
+            ? "Deployment failed"
+            : "Deployment stopped",
+      detail: deployment.projectName,
+      time: formatRelativeTime(deployment.updatedAt),
+      timestamp: deployment.updatedAt,
+      to: `/projects/${deployment.projectId}`,
+      tone:
+        deployment.status === "running"
+          ? ("positive" as const)
+          : deployment.status === "failed"
+            ? ("negative" as const)
+            : ("warning" as const),
+    }));
+  const domainEvents = domains
+    .filter((domain) => domain.status === "active")
+    .map((domain) => ({
+      id: `domain:${domain.id}`,
+      icon: Globe,
+      title: "Domain activated",
+      detail: domain.domain,
+      time: formatRelativeTime(domain.updatedAt),
+      timestamp: domain.updatedAt,
+      to: "/domains",
+      tone: "positive" as const,
+    }));
+  const userEvents = users.map((user) => ({
+    id: `user:${user.id}`,
+    icon: ShieldCheck,
+    title: "User created",
+    detail: `${user.name} / ${user.role}`,
+    time: formatRelativeTime(user.createdAt),
+    timestamp: user.createdAt,
+    to: "/settings",
+  }));
+
+  return [
+    ...projectCreated,
+    ...marketplaceInstalled,
+    ...deploymentEvents,
+    ...domainEvents,
+    ...userEvents,
+  ].sort(
+    (left, right) =>
+      new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime(),
+  );
 }
