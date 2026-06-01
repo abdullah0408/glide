@@ -21,6 +21,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { Link, useSearchParams } from "react-router";
 
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
+import { EnvVarEditor } from "@/components/ui/env-var-editor";
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
@@ -248,6 +249,12 @@ export function ProjectsPage() {
 
       {showCreate && canCreateProject ? (
         <CreateProjectDialog
+          envPresets={projects
+            .filter((project) => project.environmentVariables.trim())
+            .map((project) => ({
+              label: project.name,
+              value: project.environmentVariables,
+            }))}
           onClose={() => {
             setShowCreate(false);
             if (searchParams.get("new") === "1") {
@@ -392,9 +399,11 @@ function Meta({
 }
 
 function CreateProjectDialog({
+  envPresets,
   onClose,
   onCreated,
 }: {
+  envPresets: Array<{ label: string; value: string }>;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -740,27 +749,12 @@ function CreateProjectDialog({
         ) : null}
 
         {activeStep === "environment" ? (
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="project-env"
-              className="text-sm font-medium leading-none text-foreground"
-            >
-              Environment variables
-            </label>
-            <textarea
-              id="project-env"
-              rows={9}
-              value={form.environmentVariables}
-              onChange={(event) =>
-                updateField("environmentVariables", event.target.value)
-              }
-              placeholder={"KEY=value\nNEXT_PUBLIC_API_URL=https://example.com"}
-              className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Blank lines and lines starting with # are ignored.
-            </p>
-          </div>
+          <EnvVarEditor
+            id="project-env"
+            presets={envPresets}
+            value={form.environmentVariables}
+            onChange={(value) => updateField("environmentVariables", value)}
+          />
         ) : null}
 
         {activeStep === "domain" ? (

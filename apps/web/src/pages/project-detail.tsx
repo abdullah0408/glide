@@ -20,6 +20,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { Link, useNavigate, useParams } from "react-router";
 
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
+import { EnvVarEditor } from "@/components/ui/env-var-editor";
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
@@ -829,12 +830,11 @@ function ProjectSettings({ project }: { project: Project }) {
       </div>
       {project.environmentVariables ? (
         <div className="mt-4">
-          <p className="text-[11px] text-muted-foreground">
-            Environment variables
-          </p>
-          <pre className="mt-1 max-h-44 overflow-auto rounded-md border border-border bg-secondary/20 p-3 font-mono text-[11px] leading-relaxed text-foreground">
-            {project.environmentVariables}
-          </pre>
+          <EnvVarEditor
+            id="project-settings-env"
+            readOnly
+            value={project.environmentVariables}
+          />
         </div>
       ) : null}
     </section>
@@ -1372,23 +1372,11 @@ function EditProjectDialog({
           />
         </div>
 
-        <div className="flex flex-col gap-2">
-          <label
-            htmlFor="edit-env"
-            className="text-sm font-medium leading-none text-foreground"
-          >
-            Environment variables
-          </label>
-          <textarea
-            id="edit-env"
-            rows={4}
-            value={form.environmentVariables}
-            onChange={(event) =>
-              updateField("environmentVariables", event.target.value)
-            }
-            className="rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
-          />
-        </div>
+        <EnvVarEditor
+          id="edit-env"
+          value={form.environmentVariables}
+          onChange={(value) => updateField("environmentVariables", value)}
+        />
 
         {error ? <FormAlert message={error} /> : null}
 
