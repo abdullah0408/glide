@@ -21,7 +21,7 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
@@ -33,6 +33,7 @@ import { ServerSelect } from "@/components/ui/server-select";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useDeploymentLogs } from "@/lib/use-deployment-logs";
 import {
   deploymentUrl,
   errorMessage,
@@ -1228,6 +1229,30 @@ function formatLatency(seconds: number): string {
 }
 
 function DeploymentLogs({ deployment }: { deployment: Deployment | null }) {
+  const logRef = useRef<HTMLPreElement>(null);
+  const [streamedChunks, setStreamedChunks] = useState<Record<string, string>>({});
+
+  const subscriptionIds = useMemo(
+    () => (deployment ? [deployment.id] : []),
+    [deployment?.id],
+  );
+
+  useDeploymentLogs(subscriptionIds, (deploymentId, chunk) => {
+    setStreamedChunks((prev) => ({
+      ...prev,
+      [deploymentId]: (prev[deploymentId] ?? "") + chunk,
+    }));
+    requestAnimationFrame(() => {
+      if (logRef.current) {
+        logRef.current.scrollTop = logRef.current.scrollHeight;
+      }
+    });
+  });
+
+  const displayLogs = deployment
+    ? (deployment.logs || "") + (streamedChunks[deployment.id] ?? "")
+    : "";
+
   return (
     <section className="overflow-hidden rounded-md border border-border bg-background">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -1241,8 +1266,11 @@ function DeploymentLogs({ deployment }: { deployment: Deployment | null }) {
           {deployment ? shortId(deployment.id) : "none"}
         </span>
       </header>
-      <pre className="max-h-[460px] min-h-64 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400">
-        {deployment?.logs || "No logs yet."}
+      <pre
+        ref={logRef}
+        className="max-h-[460px] min-h-64 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400"
+      >
+        {displayLogs || "No logs yet."}
       </pre>
     </section>
   );

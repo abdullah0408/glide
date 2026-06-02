@@ -14,6 +14,7 @@ import { projectRepository } from "../project/project.repository.js";
 import type { DeploymentPatch } from "../project/project.types.js";
 import { serverNodeService } from "../server-node/server-node.service.js";
 import { settingsService } from "../settings/settings.service.js";
+import { logBus } from "../websocket/log-bus.js";
 import { workerClient } from "./worker-client.js";
 
 export type WorkerComposePort = {
@@ -389,6 +390,7 @@ export const workerService = {
     }
 
     await projectRepository.appendDeploymentLogs(jobId, chunk);
+    logBus.publish(jobId, chunk);
     return true;
   },
 

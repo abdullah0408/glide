@@ -6,7 +6,7 @@ import {
   MagnifyingGlass,
   Terminal,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { DeploymentStatusBadge } from "@/components/ui/deployment-status-badge";
@@ -15,6 +15,7 @@ import { PageHeading } from "@/components/ui/page-heading";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useDeploymentLogs } from "@/lib/use-deployment-logs";
 import {
   deploymentUrl,
   errorMessage,
@@ -223,6 +224,31 @@ function DeploymentDetail({
 }: {
   deployment: DeploymentWithProject | null;
 }) {
+  const logRef = useRef<HTMLPreElement>(null);
+  const [streamedChunks, setStreamedChunks] = useState<Record<string, string>>({});
+
+  const subscriptionIds = useMemo(
+    () => (deployment ? [deployment.id] : []),
+    [deployment?.id],
+  );
+
+  useDeploymentLogs(subscriptionIds, (deploymentId, chunk) => {
+    setStreamedChunks((prev) => ({
+      ...prev,
+      [deploymentId]: (prev[deploymentId] ?? "") + chunk,
+    }));
+    // Auto-scroll to bottom
+    requestAnimationFrame(() => {
+      if (logRef.current) {
+        logRef.current.scrollTop = logRef.current.scrollHeight;
+      }
+    });
+  });
+
+  const displayLogs = deployment
+    ? (deployment.logs || "") + (streamedChunks[deployment.id] ?? "")
+    : "";
+
   if (!deployment) {
     return (
       <aside className="flex min-h-[320px] items-center justify-center rounded-md border border-border bg-background p-8 text-center text-sm text-muted-foreground">
@@ -264,8 +290,11 @@ function DeploymentDetail({
         ) : null}
       </div>
 
-      <pre className="max-h-[520px] min-h-80 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400">
-        {deployment.logs || "No logs yet."}
+      <pre
+        ref={logRef}
+        className="max-h-[520px] min-h-80 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400"
+      >
+        {displayLogs || "No logs yet."}
       </pre>
     </aside>
   );
