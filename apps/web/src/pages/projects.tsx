@@ -1,4 +1,9 @@
-import type { DeploymentStatus, FrameworkDetectionResult, Project } from "@glide/shared";
+import type {
+  DeploymentStatus,
+  FrameworkDetectionResult,
+  Project,
+  ServerNode,
+} from "@glide/shared";
 import {
   ArrowUpRight,
   CircleNotch,
@@ -25,6 +30,7 @@ import { EnvVarEditor } from "@/components/ui/env-var-editor";
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
+import { ServerSelect } from "@/components/ui/server-select";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -45,6 +51,8 @@ type ProjectFormState = {
   environmentVariables: string;
   port: string;
   domain: string;
+  defaultBuildServerId: string;
+  defaultDeployServerId: string;
 };
 
 type GithubRepo = {
@@ -85,11 +93,14 @@ const emptyForm: ProjectFormState = {
   environmentVariables: "",
   port: "",
   domain: "",
+  defaultBuildServerId: "",
+  defaultDeployServerId: "",
 };
 
 export function ProjectsPage() {
   const { hasPermission } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -125,6 +136,31 @@ export function ProjectsPage() {
     const intervalId = window.setInterval(() => void loadProjects(), POLL_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
   }, [loadProjects]);
+
+  useEffect(() => {
+    if (!canCreateProject && !canDeployProject) {
+      setServerNodes([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    apiFetch<ServerNode[]>("/server-nodes")
+      .then((nodes) => {
+        if (!cancelled) {
+          setServerNodes(nodes);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setServerNodes([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canCreateProject, canDeployProject]);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {
@@ -255,6 +291,7 @@ export function ProjectsPage() {
               label: project.name,
               value: project.environmentVariables,
             }))}
+          serverNodes={serverNodes}
           onClose={() => {
             setShowCreate(false);
             if (searchParams.get("new") === "1") {
@@ -402,10 +439,12 @@ function CreateProjectDialog({
   envPresets,
   onClose,
   onCreated,
+  serverNodes,
 }: {
   envPresets: Array<{ label: string; value: string }>;
   onClose: () => void;
   onCreated: () => void;
+  serverNodes: ServerNode[];
 }) {
   const { hasPermission } = useAuth();
   const [form, setForm] = useState<ProjectFormState>(emptyForm);
@@ -745,6 +784,22 @@ function CreateProjectDialog({
               onChange={(event) => updateField("port", event.target.value)}
               placeholder="3000"
             />
+            <ServerSelect
+              label="Build server"
+              nodes={serverNodes.filter((node) =>
+                node.capabilities.includes("build"),
+              )}
+              value={form.defaultBuildServerId}
+              onChange={(value) => updateField("defaultBuildServerId", value)}
+            />
+            <ServerSelect
+              label="Deploy server"
+              nodes={serverNodes.filter((node) =>
+                node.capabilities.includes("deploy"),
+              )}
+              value={form.defaultDeployServerId}
+              onChange={(value) => updateField("defaultDeployServerId", value)}
+            />
           </div>
         ) : null}
 
@@ -774,7 +829,11 @@ function CreateProjectDialog({
         ) : null}
 
         {activeStep === "review" ? (
-          <ProjectCreateReview detection={detection} form={form} />
+          <ProjectCreateReview
+            detection={detection}
+            form={form}
+            serverNodes={serverNodes}
+          />
         ) : null}
 
         {error ? <FormAlert message={error} /> : null}
@@ -843,10 +902,19 @@ function CreateProjectStepper({
 function ProjectCreateReview({
   detection,
   form,
+  serverNodes,
 }: {
   detection: FrameworkDetectionResult | null;
   form: ProjectFormState;
+  serverNodes: ServerNode[];
 }) {
+  const buildServer =
+    serverNodes.find((node) => node.id === form.defaultBuildServerId)?.name ??
+    "Workspace default";
+  const deployServer =
+    serverNodes.find((node) => node.id === form.defaultDeployServerId)?.name ??
+    "Workspace default";
+
   return (
     <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <ReviewItem label="Repository" value={form.repositoryUrl || "Missing"} />
@@ -865,6 +933,8 @@ function ProjectCreateReview({
       <ReviewItem label="Start command" value={form.startCommand || "Default"} />
       <ReviewItem label="Container port" value={form.port || "3000"} />
       <ReviewItem label="Domain" value={form.domain || "Generated"} />
+      <ReviewItem label="Build server" value={buildServer} />
+      <ReviewItem label="Deploy server" value={deployServer} />
       <ReviewItem
         label="Environment"
         value={
@@ -1133,6 +1203,14 @@ function projectPayload(form: ProjectFormState): Record<string, unknown> {
 
   if (form.domain.trim()) {
     payload.domain = form.domain.trim();
+  }
+
+  if (form.defaultBuildServerId.trim()) {
+    payload.defaultBuildServerId = form.defaultBuildServerId.trim();
+  }
+
+  if (form.defaultDeployServerId.trim()) {
+    payload.defaultDeployServerId = form.defaultDeployServerId.trim();
   }
 
   return payload;

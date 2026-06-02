@@ -1,8 +1,11 @@
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import { env } from "./config.js";
 import { logger } from "./logger.js";
-import type { GitJobManifest } from "./api-client.js";
+import type { GitJobManifest, WorkerRegistryConfig } from "./api-client.js";
 
 const execFileAsync = promisify(execFile);
 const maxBuffer = 1024 * 1024 * 20;
@@ -184,6 +187,23 @@ function runtimeScript(): string {
   ].join("\n");
 }
 
+function runtimeImageDockerfile(job: GitJobManifest): string {
+  return [
+    `FROM ${env.deploymentNodeImage}`,
+    `LABEL glide.project-id="${job.projectId}"`,
+    `LABEL glide.deployment-id="${job.id}"`,
+    "WORKDIR /workspace",
+    "COPY workspace /workspace",
+    "ENV HOSTNAME=0.0.0.0",
+    "ENV NEXT_TELEMETRY_DISABLED=1",
+    `ENV ROOT_DIRECTORY=${JSON.stringify(job.rootDirectory)}`,
+    `ENV PORT=${JSON.stringify(String(job.port))}`,
+    `ENV START_COMMAND=${JSON.stringify(job.startCommand)}`,
+    "CMD [\"sh\", \"-lc\", \"APP_DIR=/workspace/app; if [ \\\"$ROOT_DIRECTORY\\\" != . ]; then APP_DIR=\\\"$APP_DIR/$ROOT_DIRECTORY\\\"; fi; cd \\\"$APP_DIR\\\"; exec sh -lc \\\"$START_COMMAND\\\"\"]",
+    "",
+  ].join("\n");
+}
+
 function parseEnvironmentVariables(raw: string): string[] {
   return raw
     .split("\n")
@@ -249,6 +269,42 @@ async function readCommand(command: string, args: string[]): Promise<string> {
   });
 
   return result.stdout.trim();
+}
+
+async function dockerLogin(
+  registry: WorkerRegistryConfig | null,
+  onLog: LogWriter,
+): Promise<void> {
+  if (!registry?.host || !registry.username || !registry.password) {
+    return;
+  }
+
+  await onLog(`\nLogging in to Docker registry ${registry.host}\n`);
+
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      "docker",
+      ["login", registry.host, "-u", registry.username, "--password-stdin"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+
+    child.stdin.end(`${registry.password}\n`);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      writeStreamLog(onLog, chunk, { command: "docker login", stream: "stdout" });
+    });
+    child.stderr.on("data", (chunk: string) => {
+      writeStreamLog(onLog, chunk, { command: "docker login", stream: "stderr" });
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`docker login exited with code ${code ?? "unknown"}`));
+    });
+  });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -420,6 +476,40 @@ export const dockerDeploymentService = {
         });
       });
     }
+
+    const imageList = await execFileAsync(
+      "docker",
+      ["images", "-q", "--filter", `label=glide.project-id=${projectId}`],
+      {
+        maxBuffer,
+        timeout: 30000,
+      },
+    ).catch((error) => {
+      logger.warn("failed to list project images for cleanup", {
+        projectId,
+        error,
+      });
+      return null;
+    });
+
+    const imageIds =
+      imageList?.stdout
+        .split("\n")
+        .map((name) => name.trim())
+        .filter(Boolean) ?? [];
+
+    if (imageIds.length > 0) {
+      await execFileAsync("docker", ["rmi", "-f", ...imageIds], {
+        maxBuffer,
+        timeout: 30000,
+      }).catch((error) => {
+        logger.warn("failed to remove project images during cleanup", {
+          projectId,
+          imageIds,
+          error,
+        });
+      });
+    }
   },
 
   async cloneRepository(
@@ -533,6 +623,84 @@ export const dockerDeploymentService = {
     };
   },
 
+  async packageRuntimeImage(
+    job: GitJobManifest,
+    volumeName: string,
+    imageTag: string,
+    onLog: LogWriter,
+  ): Promise<{ imageTag: string }> {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "glide-build-"));
+    const exportName = `glide-export-${safeDockerName(job.id)}`;
+
+    try {
+      await onLog(`\nPackaging runtime image ${imageTag}\n`);
+      await fs.mkdir(path.join(tempDir, "workspace"), { recursive: true });
+      await fs.writeFile(
+        path.join(tempDir, "Dockerfile"),
+        runtimeImageDockerfile(job),
+      );
+      await execFileAsync("docker", ["rm", "-f", exportName], {
+        maxBuffer,
+      }).catch(() => undefined);
+      await execFileAsync(
+        "docker",
+        [
+          "create",
+          "--name",
+          exportName,
+          "-v",
+          `${volumeName}:${workspaceMountPath}:ro`,
+          env.deploymentNodeImage,
+          "sh",
+          "-lc",
+          "true",
+        ],
+        { maxBuffer },
+      );
+      await runStreamingCommand(
+        "docker",
+        ["cp", `${exportName}:${workspaceMountPath}/.`, path.join(tempDir, "workspace")],
+        onLog,
+        { title: "docker cp built workspace into image context" },
+      );
+      await runStreamingCommand(
+        "docker",
+        ["build", "-t", imageTag, tempDir],
+        onLog,
+        { title: `docker build runtime image ${imageTag}` },
+      );
+
+      return { imageTag };
+    } finally {
+      await execFileAsync("docker", ["rm", "-f", exportName], {
+        maxBuffer,
+      }).catch(() => undefined);
+      await fs.rm(tempDir, { force: true, recursive: true }).catch(() => undefined);
+    }
+  },
+
+  async pushRuntimeImage(
+    imageTag: string,
+    registry: WorkerRegistryConfig | null,
+    onLog: LogWriter,
+  ): Promise<void> {
+    await dockerLogin(registry, onLog);
+    await runStreamingCommand("docker", ["push", imageTag], onLog, {
+      title: `docker push ${imageTag}`,
+    });
+  },
+
+  async pullRuntimeImage(
+    imageTag: string,
+    registry: WorkerRegistryConfig | null,
+    onLog: LogWriter,
+  ): Promise<void> {
+    await dockerLogin(registry, onLog);
+    await runStreamingCommand("docker", ["pull", imageTag], onLog, {
+      title: `docker pull ${imageTag}`,
+    });
+  },
+
   async runContainer(
     job: GitJobManifest,
     volumeName: string,
@@ -576,6 +744,54 @@ export const dockerDeploymentService = {
       onLog,
       {
         title: `docker run -d --name ${containerName} -p ${hostPort}:${job.port} ${env.deploymentNodeImage}`,
+      },
+    );
+
+    await ensureContainerStarted(containerName, onLog);
+
+    return {
+      containerName,
+      hostPort,
+      url: `http://localhost:${hostPort}`,
+    };
+  },
+
+  async runImageContainer(
+    job: GitJobManifest,
+    imageTag: string,
+    onLog: LogWriter,
+  ): Promise<{ containerName: string; hostPort: number; url: string }> {
+    const containerName = this.containerName(job.projectId);
+    await onLog(
+      `\nRemoving previous container ${containerName} if it exists\n`,
+    );
+    await execFileAsync("docker", ["rm", "-f", containerName], {
+      maxBuffer,
+    }).catch(() => undefined);
+
+    const hostPort = await findAvailableHostPort(onLog);
+
+    await runStreamingCommand(
+      "docker",
+      [
+        "run",
+        "-d",
+        "--name",
+        containerName,
+        "--label",
+        `glide.project-id=${job.projectId}`,
+        "--label",
+        `glide.deployment-id=${job.id}`,
+        "-p",
+        `${hostPort}:${job.port}`,
+        ...environmentArgs(
+          appEnvironment(job, `START_COMMAND=${job.startCommand}`),
+        ),
+        imageTag,
+      ],
+      onLog,
+      {
+        title: `docker run -d --name ${containerName} -p ${hostPort}:${job.port} ${imageTag}`,
       },
     );
 

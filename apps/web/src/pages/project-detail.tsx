@@ -1,4 +1,9 @@
-import type { Deployment, DeploymentStatus, Project } from "@glide/shared";
+import type {
+  Deployment,
+  DeploymentStatus,
+  Project,
+  ServerNode,
+} from "@glide/shared";
 import {
   ArrowClockwise,
   ArrowLeft,
@@ -24,6 +29,7 @@ import { EnvVarEditor } from "@/components/ui/env-var-editor";
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
+import { ServerSelect } from "@/components/ui/server-select";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -48,6 +54,8 @@ type ProjectFormState = {
   environmentVariables: string;
   port: string;
   domain: string;
+  defaultBuildServerId: string;
+  defaultDeployServerId: string;
 };
 
 type ProjectAnalyticsEntry = {
@@ -111,6 +119,9 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
+  const [manualBuildServerId, setManualBuildServerId] = useState("");
+  const [manualDeployServerId, setManualDeployServerId] = useState("");
   const [analytics, setAnalytics] = useState<ProjectAnalyticsEntry[]>([]);
   const [activeDeploymentId, setActiveDeploymentId] = useState<string | null>(
     null,
@@ -196,6 +207,36 @@ export function ProjectDetailPage() {
     };
   }, [id, loadAnalytics, loadData, navigate]);
 
+  useEffect(() => {
+    if (!canDeployProject && !canEditProject) {
+      setServerNodes([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    apiFetch<ServerNode[]>("/server-nodes")
+      .then((nodes) => {
+        if (!cancelled) {
+          setServerNodes(nodes);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setServerNodes([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canDeployProject, canEditProject]);
+
+  useEffect(() => {
+    setManualBuildServerId(project?.defaultBuildServerId ?? "");
+    setManualDeployServerId(project?.defaultDeployServerId ?? "");
+  }, [project?.defaultBuildServerId, project?.defaultDeployServerId]);
+
   const activeDeployment = useMemo(
     () =>
       deployments.find((deployment) => deployment.id === activeDeploymentId) ??
@@ -203,7 +244,10 @@ export function ProjectDetailPage() {
     [activeDeploymentId, deployments],
   );
 
-  async function deployProject() {
+  async function deployProject(options: {
+    buildServerId?: string | null;
+    deployServerId?: string | null;
+  } = {}) {
     if (!id || isDeploying || !canDeployProject) {
       return;
     }
@@ -214,6 +258,10 @@ export function ProjectDetailPage() {
     try {
       const deployment = await apiFetch<Deployment>(`/projects/${id}/deployments`, {
         method: "POST",
+        body: JSON.stringify({
+          buildServerId: options.buildServerId || undefined,
+          deployServerId: options.deployServerId || undefined,
+        }),
       });
       setActiveDeploymentId(deployment.id);
       await loadData();
@@ -388,9 +436,19 @@ export function ProjectDetailPage() {
         currentDeployment={currentDeployment}
         endpoint={endpoint}
         isDeploying={isDeploying}
+        manualBuildServerId={manualBuildServerId}
+        manualDeployServerId={manualDeployServerId}
         project={project}
         rollbackCandidate={rollbackCandidate}
-        onDeploy={() => void deployProject()}
+        serverNodes={serverNodes}
+        onBuildServerChange={setManualBuildServerId}
+        onDeploy={() =>
+          void deployProject({
+            buildServerId: manualBuildServerId || null,
+            deployServerId: manualDeployServerId || null,
+          })
+        }
+        onDeployServerChange={setManualDeployServerId}
         onRollback={(deployment) => void rollbackDeployment(deployment)}
       />
 
@@ -429,6 +487,7 @@ export function ProjectDetailPage() {
       {showEdit && canEditProject ? (
         <EditProjectDialog
           project={project}
+          serverNodes={serverNodes}
           onClose={() => setShowEdit(false)}
           onSaved={() => void loadData()}
         />
@@ -442,18 +501,28 @@ function ProjectControlCenter({
   currentDeployment,
   endpoint,
   isDeploying,
+  manualBuildServerId,
+  manualDeployServerId,
   project,
   rollbackCandidate,
+  serverNodes,
+  onBuildServerChange,
   onDeploy,
+  onDeployServerChange,
   onRollback,
 }: {
   canDeploy: boolean;
   currentDeployment: Deployment | null;
   endpoint: string;
   isDeploying: boolean;
+  manualBuildServerId: string;
+  manualDeployServerId: string;
   project: Project;
   rollbackCandidate: Deployment | null;
+  serverNodes: ServerNode[];
+  onBuildServerChange: (value: string) => void;
   onDeploy: () => void;
+  onDeployServerChange: (value: string) => void;
   onRollback: (deployment: Deployment) => void;
 }) {
   const webhookUrl = projectWebhookUrl(project.id);
@@ -539,7 +608,44 @@ function ProjectControlCenter({
                 currentDeployment?.updatedAt ?? project.updatedAt,
               )}
             />
+            <OverviewMetric
+              label="Built on"
+              value={
+                currentDeployment?.buildServerName ??
+                project.defaultBuildServerName ??
+                "Workspace default"
+              }
+            />
+            <OverviewMetric
+              label="Deployed on"
+              value={
+                currentDeployment?.deployServerName ??
+                project.defaultDeployServerName ??
+                "Workspace default"
+              }
+            />
           </div>
+
+          {canDeploy ? (
+            <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+              <ServerSelect
+                label="Build server"
+                nodes={serverNodes.filter((node) =>
+                  node.capabilities.includes("build"),
+                )}
+                value={manualBuildServerId}
+                onChange={onBuildServerChange}
+              />
+              <ServerSelect
+                label="Deploy server"
+                nodes={serverNodes.filter((node) =>
+                  node.capabilities.includes("deploy"),
+                )}
+                value={manualDeployServerId}
+                onChange={onDeployServerChange}
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
@@ -825,6 +931,14 @@ function ProjectSettings({ project }: { project: Project }) {
         <Field label="Start command" value={project.startCommand} />
         <Field label="Container port" value={String(project.port)} />
         <Field label="Domain" value={project.domain} />
+        <Field
+          label="Default build server"
+          value={project.defaultBuildServerName ?? "Workspace default"}
+        />
+        <Field
+          label="Default deploy server"
+          value={project.defaultDeployServerName ?? "Workspace default"}
+        />
         <Field label="Webhook URL" value={webhookUrl} />
         <Field label="Webhook secret" value={project.webhookSecret} />
       </div>
@@ -923,6 +1037,9 @@ function DeploymentHistory({
                     <DeploymentStatusBadge status={deployment.status} />
                   </td>
                   <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
+                    {deployment.deployServerName
+                      ? `${deployment.deployServerName} / `
+                      : ""}
                     {deployment.hostPort ? `:${deployment.hostPort}` : "pending"}
                   </td>
                   <td className="max-w-32 truncate px-4 py-2 font-mono text-xs text-muted-foreground">
@@ -1182,6 +1299,14 @@ function RuntimePanel({
           label="Container"
           value={deployment?.containerName ?? "Not running yet"}
         />
+        <Field
+          label="Build server"
+          value={deployment?.buildServerName ?? project.defaultBuildServerName ?? "Default"}
+        />
+        <Field
+          label="Deploy server"
+          value={deployment?.deployServerName ?? project.defaultDeployServerName ?? "Default"}
+        />
         <Field label="Image" value={deployment?.imageTag ?? "Pending"} />
       </div>
     </section>
@@ -1227,10 +1352,12 @@ function EndpointRow({ label, url }: { label: string; url: string }) {
 
 function EditProjectDialog({
   project,
+  serverNodes,
   onClose,
   onSaved,
 }: {
   project: Project;
+  serverNodes: ServerNode[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -1244,6 +1371,8 @@ function EditProjectDialog({
     environmentVariables: project.environmentVariables,
     port: String(project.port),
     domain: project.domain,
+    defaultBuildServerId: project.defaultBuildServerId ?? "",
+    defaultDeployServerId: project.defaultDeployServerId ?? "",
   }));
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1370,6 +1499,22 @@ function EditProjectDialog({
             onChange={(event) => updateField("port", event.target.value)}
             required
           />
+          <ServerSelect
+            label="Default build server"
+            nodes={serverNodes.filter((node) =>
+              node.capabilities.includes("build"),
+            )}
+            value={form.defaultBuildServerId}
+            onChange={(value) => updateField("defaultBuildServerId", value)}
+          />
+          <ServerSelect
+            label="Default deploy server"
+            nodes={serverNodes.filter((node) =>
+              node.capabilities.includes("deploy"),
+            )}
+            value={form.defaultDeployServerId}
+            onChange={(value) => updateField("defaultDeployServerId", value)}
+          />
         </div>
 
         <EnvVarEditor
@@ -1435,5 +1580,7 @@ function projectPayload(form: ProjectFormState): Record<string, unknown> {
     environmentVariables: form.environmentVariables,
     port: Number(form.port),
     domain: form.domain.trim(),
+    defaultBuildServerId: form.defaultBuildServerId.trim() || null,
+    defaultDeployServerId: form.defaultDeployServerId.trim() || null,
   };
 }

@@ -11,3 +11,5 @@ settingsRoutes.put(
   "/dashboard-domains",
   settingsController.updateDashboardDomains,
 );
+settingsRoutes.get("/deployment", settingsController.getDeploymentSettings);
+settingsRoutes.put("/deployment", settingsController.updateDeploymentSettings);

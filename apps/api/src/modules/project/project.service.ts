@@ -10,6 +10,9 @@ import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
 import { domainRepository } from "../domain/domain.repository.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
+import { serverNodeService } from "../server-node/server-node.service.js";
+import type { ServerNodeRecord } from "../server-node/server-node.types.js";
+import { settingsService } from "../settings/settings.service.js";
 import type { User } from "../user/user.types.js";
 import { workerClient } from "../worker/worker-client.js";
 import { projectRepository } from "./project.repository.js";
@@ -28,8 +31,10 @@ function caddyUrl(domain: string): string {
   return `http://${domain}${port}`;
 }
 
-function localhostUrl(hostPort: number | null): string | null {
-  return hostPort ? `http://localhost:${hostPort}` : null;
+function runtimeUrl(deployment: DeploymentRecord): string | null {
+  const host = deployment.runtimeHost ?? "localhost";
+  const port = deployment.runtimePort ?? deployment.hostPort;
+  return port ? `http://${host}:${port}` : null;
 }
 
 function safeDockerName(value: string): string {
@@ -120,6 +125,100 @@ async function cleanupProjectDockerResources(projectId: string): Promise<void> {
   });
 }
 
+async function cleanupProjectRuntimeResources(projectId: string): Promise<void> {
+  const deployments = await projectRepository.findDeploymentsByProject(projectId);
+  const deployServerIds = [
+    ...new Set(deployments.map((deployment) => deployment.deployServerId)),
+  ].filter((id): id is string => Boolean(id));
+
+  await cleanupProjectDockerResources(projectId);
+
+  for (const deployServerId of deployServerIds) {
+    const node = await serverNodeService.getRecord(deployServerId);
+
+    if (!node || node.id === env.workerId) {
+      continue;
+    }
+
+    await workerClient.sendCleanupRequest(projectId, node).catch((error) => {
+      logger.warn("failed to remove remote project containers", {
+        projectId,
+        deployServerId,
+        error,
+      });
+    });
+  }
+}
+
+async function requireServerNode(
+  serverId: string | null,
+  capability: "build" | "deploy",
+): Promise<ServerNodeRecord> {
+  if (!serverId) {
+    throw Object.assign(new Error(`${capability} server is required`), {
+      statusCode: 400,
+    });
+  }
+
+  const node = await serverNodeService.getRecord(serverId);
+
+  if (!node) {
+    throw Object.assign(new Error(`${capability} server was not found`), {
+      statusCode: 400,
+    });
+  }
+
+  if (!node.capabilities.includes(capability)) {
+    throw Object.assign(
+      new Error(`${node.name} cannot be used as a ${capability} server`),
+      { statusCode: 400 },
+    );
+  }
+
+  return node;
+}
+
+async function resolveDeploymentPlacement(
+  project: ProjectRecord,
+  options: {
+    buildServerId?: string | null;
+    deployServerId?: string | null;
+  } = {},
+): Promise<{ buildServer: ServerNodeRecord; deployServer: ServerNodeRecord }> {
+  const settings = await settingsService.getDeploymentSettingsRecord();
+  let deployServerId =
+    options.deployServerId ??
+    project.defaultDeployServerId ??
+    settings.defaultDeployServerId;
+  let buildServerId =
+    options.buildServerId ??
+    project.defaultBuildServerId ??
+    settings.defaultBuildServerId ??
+    deployServerId;
+
+  if (project.kind === "compose") {
+    buildServerId = deployServerId;
+  }
+
+  const [buildServer, deployServer] = await Promise.all([
+    requireServerNode(buildServerId, project.kind === "compose" ? "deploy" : "build"),
+    requireServerNode(deployServerId, "deploy"),
+  ]);
+
+  if (
+    project.kind === "git" &&
+    buildServer.id !== deployServer.id &&
+    !settings.registryHost
+  ) {
+    throw Object.assign(
+      new Error("Docker registry settings are required for cross-server deploys"),
+      { statusCode: 400 },
+    );
+  }
+
+  return { buildServer, deployServer };
+}
+
 function toDeploymentSummary(
   deployment: DeploymentRecord | null,
 ): ProjectDeploymentSummary | null {
@@ -129,6 +228,10 @@ function toDeploymentSummary(
 
   return {
     id: deployment.id,
+    buildServerId: deployment.buildServerId,
+    buildServerName: deployment.buildServerName,
+    deployServerId: deployment.deployServerId,
+    deployServerName: deployment.deployServerName,
     status: deployment.status,
     gitRef: deployment.gitRef,
     rollbackFromDeploymentId: deployment.rollbackFromDeploymentId,
@@ -137,7 +240,9 @@ function toDeploymentSummary(
     containerName: deployment.containerName,
     hostPort: deployment.hostPort,
     hostPorts: deployment.hostPorts,
-    url: localhostUrl(deployment.hostPort),
+    runtimeHost: deployment.runtimeHost,
+    runtimePort: deployment.runtimePort,
+    url: runtimeUrl(deployment),
     error: deployment.error,
     cancellationRequestedAt:
       deployment.cancellationRequestedAt?.toISOString() ?? null,
@@ -151,6 +256,10 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
   return {
     id: deployment.id,
     projectId: deployment.projectId,
+    buildServerId: deployment.buildServerId,
+    buildServerName: deployment.buildServerName,
+    deployServerId: deployment.deployServerId,
+    deployServerName: deployment.deployServerName,
     status: deployment.status,
     gitRef: deployment.gitRef,
     rollbackFromDeploymentId: deployment.rollbackFromDeploymentId,
@@ -159,8 +268,10 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     containerName: deployment.containerName,
     hostPort: deployment.hostPort,
     hostPorts: deployment.hostPorts,
+    runtimeHost: deployment.runtimeHost,
+    runtimePort: deployment.runtimePort,
     resolvedCompose: deployment.resolvedCompose,
-    url: localhostUrl(deployment.hostPort),
+    url: runtimeUrl(deployment),
     logs: deployment.logs,
     error: deployment.error,
     cancellationRequestedAt:
@@ -190,6 +301,10 @@ function toProjectResponse(
     webhookSecret: project.webhookSecret,
     composeFile: project.composeFile,
     templateSlug: project.templateSlug,
+    defaultBuildServerId: project.defaultBuildServerId,
+    defaultBuildServerName: project.defaultBuildServerName,
+    defaultDeployServerId: project.defaultDeployServerId,
+    defaultDeployServerName: project.defaultDeployServerName,
     url: caddyUrl(project.domain),
     latestDeployment: toDeploymentSummary(latestDeployment),
     createdAt: project.createdAt.toISOString(),
@@ -271,11 +386,23 @@ export const projectService = {
       return null;
     }
 
+    await Promise.all([
+      input.defaultBuildServerId && input.kind !== "compose"
+        ? requireServerNode(input.defaultBuildServerId, "build")
+        : Promise.resolve(null),
+      input.defaultDeployServerId
+        ? requireServerNode(input.defaultDeployServerId, "deploy")
+        : Promise.resolve(null),
+    ]);
+
     const project = await projectRepository.createProject(input);
+    const placement = await resolveDeploymentPlacement(project);
     const deployment = await projectRepository.createDeployment(
       project.id,
       actor.id,
       {
+        buildServerId: placement.buildServer.id,
+        deployServerId: placement.deployServer.id,
         gitRef: input.kind === "git" ? input.branch || null : null,
       },
     );
@@ -342,7 +469,11 @@ export const projectService = {
   async deployProject(
     projectId: string,
     actor: User,
-    options: { gitRef?: string | null } = {},
+    options: {
+      buildServerId?: string | null;
+      deployServerId?: string | null;
+      gitRef?: string | null;
+    } = {},
   ): Promise<Deployment | null> {
     const project = await projectRepository.findProjectById(projectId);
 
@@ -350,10 +481,13 @@ export const projectService = {
       return null;
     }
 
+    const placement = await resolveDeploymentPlacement(project, options);
     const deployment = await projectRepository.createDeployment(
       project.id,
       actor.id,
       {
+        buildServerId: placement.buildServer.id,
+        deployServerId: placement.deployServer.id,
         gitRef:
           project.kind === "git"
             ? (options.gitRef ?? project.branch) || null
@@ -375,9 +509,17 @@ export const projectService = {
       return null;
     }
 
-    const deployment = await projectRepository.createDeployment(project.id, null, {
-      gitRef: project.kind === "git" ? (gitRef ?? project.branch) || null : null,
-    });
+    const placement = await resolveDeploymentPlacement(project);
+    const deployment = await projectRepository.createDeployment(
+      project.id,
+      null,
+      {
+        buildServerId: placement.buildServer.id,
+        deployServerId: placement.deployServer.id,
+        gitRef:
+          project.kind === "git" ? (gitRef ?? project.branch) || null : null,
+      },
+    );
     this.startDeployment(deployment);
 
     return toDeploymentResponse(deployment);
@@ -413,10 +555,13 @@ export const projectService = {
       return { ok: false, reason: "source_not_running" };
     }
 
+    const placement = await resolveDeploymentPlacement(project);
     const deployment = await projectRepository.createDeployment(
       project.id,
       actor.id,
       {
+        buildServerId: placement.buildServer.id,
+        deployServerId: placement.deployServer.id,
         gitRef: source.commitSha,
         rollbackFromDeploymentId: source.id,
       },
@@ -480,7 +625,7 @@ export const projectService = {
     }
 
     await projectRepository.stopDeploymentsByProject(project.id);
-    await cleanupProjectDockerResources(project.id);
+    await cleanupProjectRuntimeResources(project.id);
 
     await caddyService.removeDomain(project.domain).catch((error) => {
       logger.warn("failed to remove project caddy domain config", {
@@ -530,6 +675,19 @@ export const projectService = {
       }
     }
 
+    await Promise.all([
+      input.defaultBuildServerId !== undefined
+        ? input.defaultBuildServerId && project.kind !== "compose"
+          ? requireServerNode(input.defaultBuildServerId, "build")
+          : Promise.resolve(null)
+        : Promise.resolve(null),
+      input.defaultDeployServerId !== undefined
+        ? input.defaultDeployServerId
+          ? requireServerNode(input.defaultDeployServerId, "deploy")
+          : Promise.resolve(null)
+        : Promise.resolve(null),
+    ]);
+
     const updated = await projectRepository.updateProject(projectId, input);
 
     if (!updated) {
@@ -566,9 +724,15 @@ export const projectService = {
 
     await projectRepository.appendDeploymentLogs(
       deployment.id,
-      `Queued deployment ${deployment.id} for worker ${env.workerId}\n`,
+      `Queued deployment ${deployment.id} for build server ${current.buildServerName ?? current.buildServerId}\n`,
     );
-    await workerClient.sendRunJobRequest(deployment.id);
+
+    const project = await projectRepository.findProjectById(current.projectId);
+    const node = await requireServerNode(
+      current.buildServerId,
+      project?.kind === "compose" ? "deploy" : "build",
+    );
+    await workerClient.sendRunJobRequest(deployment.id, node);
   },
 
   async recoverQueuedDeployments(): Promise<void> {

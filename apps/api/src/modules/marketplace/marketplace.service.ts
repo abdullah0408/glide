@@ -67,6 +67,7 @@ export const marketplaceService = {
           input.domain ??
           defaultDomainForProjectName(input.name, env.deploymentBaseDomain),
         environmentVariables: envCheck.merged,
+        defaultDeployServerId: input.defaultDeployServerId ?? null,
       },
       {
         baseDomain: env.deploymentBaseDomain,

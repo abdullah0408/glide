@@ -40,6 +40,15 @@ function readGitRef(body: unknown): string | null {
   return value === undefined ? null : normalizeGitRef(value) || null;
 }
 
+function readOptionalId(body: unknown, field: string): string | null {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const value = (body as Record<string, unknown>)[field];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 function readSourceDeploymentId(body: unknown): string | null {
   if (!body || typeof body !== "object") {
     return null;
@@ -260,6 +269,8 @@ export const projectController: ProjectController = {
       }
 
       const deployment = await projectService.deployProject(id, actor, {
+        buildServerId: readOptionalId(request.body, "buildServerId"),
+        deployServerId: readOptionalId(request.body, "deployServerId"),
         gitRef,
       });
 

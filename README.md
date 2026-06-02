@@ -163,6 +163,7 @@ Important variables:
 | `GLIDE_API_URL`               | API base URL used by the worker.                                                              |
 | `GLIDE_WORKER_URL`            | Worker base URL used by the API.                                                              |
 | `GLIDE_WORKER_ID`             | Worker identity included in signed requests.                                                  |
+| `GLIDE_WORKER_VERSION`        | Optional version string shown in Settings -> Servers.                                         |
 | `GLIDE_WORKER_SIGNING_SECRET` | HMAC secret used for API-to-worker job requests. Use a long random value outside development. |
 | `GLIDE_WORKER_API_TOKEN`      | Bearer token used by the worker when calling API worker endpoints.                            |
 | `CORS_ORIGINS`                | Optional comma-separated list of browser origins allowed for credentialed API requests.       |
@@ -222,21 +223,24 @@ The connector app lives in `apps/github-connector` and is intentionally standalo
 
 ## How Glide Deploys a Project
 
+Glide can deploy on the local server or on registered remote servers. In Settings -> Servers, generate an add-server command and run it on the new machine. The script installs Docker, starts the Glide worker plus Caddy, registers the node with one-time credentials, and begins sending heartbeats.
+
 When a project is created or redeployed:
 
 1. The API creates a deployment row with status `queued`.
-2. The API sends a signed `POST /jobs/run` request to the worker.
-3. The worker verifies the request signature, timestamp, nonce, worker id, and body.
-4. The worker fetches the deployment manifest from the API.
-5. If the repository needs private access, the API resolves a manual token or short-lived connector token and includes it in the manifest.
-6. A temporary container clones the GitHub repository.
-7. Glide resolves the commit SHA and stores it with the deployment.
-8. A temporary container installs dependencies and runs the build command.
-9. Any existing runtime container for the project is removed.
-10. Glide finds an available localhost host port.
-11. A runtime container starts with the project volume mounted.
-12. Logs are appended back to the deployment record.
-13. The dashboard polls the API and shows the latest status and logs.
+2. The API resolves the build server and deploy server from the manual request, project defaults, or global defaults.
+3. The API sends a signed `POST /jobs/run` request to the selected worker.
+4. The worker verifies the request signature, timestamp, nonce, worker id, and body.
+5. The worker fetches the deployment manifest from the API. The API only returns a manifest to a worker assigned to that phase.
+6. If the repository needs private access, the API resolves a manual token or short-lived connector token and includes it in the build manifest.
+7. A temporary container clones the GitHub repository.
+8. Glide resolves the commit SHA and stores it with the deployment.
+9. A temporary container installs dependencies and runs the build command.
+10. For cross-server Git deploys, the build worker packages the result into a Docker image and pushes it to the configured registry.
+11. The deploy worker pulls the image when needed, removes any existing runtime container for the project, and starts the new container.
+12. The worker reports the host port. The API stores the runtime host from the deploy server and rewrites main Caddy to proxy the project domain to that server and port.
+13. Logs are appended back to the deployment record.
+14. The dashboard polls the API and shows the latest status and logs.
 
 Supported repository URL formats:
 
@@ -374,6 +378,8 @@ The worker rejects:
 - Invalid request bodies
 - Jobs the API does not still consider runnable
 
+For multi-server installs, each registered node has its own signing secret and callback token. Worker callbacks include `X-Glide-Worker-Id`, and the API only returns manifests, accepts logs, or accepts status updates when that worker is assigned to the deployment phase.
+
 Read [docs/WORKER_API_SECURITY.md](docs/WORKER_API_SECURITY.md) for the full signing model.
 
 ## Database Model
@@ -384,6 +390,9 @@ Core tables:
 | ------------ | ------------------------------------------------------------- |
 | `User`       | Root/admin and future user accounts.                          |
 | `Session`    | Hashed auth sessions.                                         |
+| `AppSetting` | Dashboard, deployment, registry, and integration settings.     |
+| `ServerNode` | Registered build/deploy workers and per-node credentials.      |
+| `ServerRegistrationToken` | One-time tokens used by `addserver.sh`.             |
 | `Project`    | Deployable GitHub repositories and deployment settings.       |
 | `Deployment` | Deployment lifecycle, logs, container, port, and error state. |
 | `Domain`     | Custom domain DNS and SSL state.                              |

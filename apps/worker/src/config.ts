@@ -29,6 +29,7 @@ export const env = {
   port: numberFromEnv("WORKER_PORT", 3002),
   apiUrl: process.env.GLIDE_API_URL ?? "http://localhost:3001",
   workerId: process.env.GLIDE_WORKER_ID ?? "worker_local",
+  workerVersion: process.env.GLIDE_WORKER_VERSION ?? "dev",
   workerSigningSecret: process.env.GLIDE_WORKER_SIGNING_SECRET ?? "",
   workerApiToken: process.env.GLIDE_WORKER_API_TOKEN ?? "",
   workerApiRequestTimeoutMs: numberFromEnv(

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
-import { env } from "../../config/env.js";
+import { serverNodeRepository } from "../server-node/server-node.repository.js";
 
 declare global {
   namespace Express {
@@ -29,25 +29,30 @@ function safeEqual(expected: string, received: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export const requireWorkerAuth: RequestHandler = (request, response, next) => {
-  if (!env.workerApiToken) {
-    response.status(503).json({ error: "Worker API token is not configured" });
-    return;
-  }
-
+export const requireWorkerAuth: RequestHandler = async (
+  request,
+  response,
+  next,
+) => {
   const token = bearerToken(request.headers.authorization);
   const workerId = request.header("X-Glide-Worker-Id");
 
-  if (!token || !safeEqual(env.workerApiToken, token)) {
-    response.status(401).json({ error: "Invalid worker token" });
-    return;
-  }
-
-  if (!workerId || workerId !== env.workerId) {
+  if (!workerId) {
     response.status(401).json({ error: "Unknown worker" });
     return;
   }
 
-  request.workerId = workerId;
-  next();
+  try {
+    const node = await serverNodeRepository.findById(workerId);
+
+    if (!node || !token || !safeEqual(node.workerApiToken, token)) {
+      response.status(401).json({ error: "Invalid worker token" });
+      return;
+    }
+
+    request.workerId = workerId;
+    next();
+  } catch (error) {
+    next(error);
+  }
 };

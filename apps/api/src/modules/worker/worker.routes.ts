@@ -6,6 +6,7 @@ export const workerRoutes: ExpressRouter = Router();
 
 workerRoutes.use(requireWorkerAuth);
 
+workerRoutes.post("/heartbeat", workerController.heartbeat);
 workerRoutes.get("/jobs/:jobId", workerController.getJobManifest);
 workerRoutes.get("/jobs/:jobId/cancellation", workerController.getCancellation);
 workerRoutes.post("/jobs/:jobId/status", workerController.updateJobStatus);

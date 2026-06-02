@@ -7,6 +7,7 @@ import {
 } from "./worker.service.js";
 
 type WorkerController = {
+  heartbeat: RequestHandler;
   getJobManifest: RequestHandler;
   updateJobStatus: RequestHandler;
   appendJobLogs: RequestHandler;
@@ -67,6 +68,8 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
   const imageTag = optionalString(payload.imageTag, "imageTag");
   const containerName = optionalString(payload.containerName, "containerName");
   const hostPort = optionalNumber(payload.hostPort, "hostPort");
+  const runtimeHost = optionalString(payload.runtimeHost, "runtimeHost");
+  const runtimePort = optionalNumber(payload.runtimePort, "runtimePort");
   const error = optionalString(payload.error, "error");
   const resolvedCompose = optionalString(
     payload.resolvedCompose,
@@ -106,6 +109,14 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
     patch.hostPorts = payload.hostPorts as number[];
   }
 
+  if (runtimeHost !== undefined) {
+    patch.runtimeHost = runtimeHost;
+  }
+
+  if (runtimePort !== undefined) {
+    patch.runtimePort = runtimePort;
+  }
+
   if (error !== undefined) {
     patch.error = error;
   }
@@ -118,6 +129,54 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
 }
 
 export const workerController: WorkerController = {
+  heartbeat: async (request, response, next) => {
+    try {
+      const workerId = request.workerId;
+
+      if (!workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const body = request.body as {
+        version?: unknown;
+        capabilities?: unknown;
+      };
+      const capabilities = Array.isArray(body.capabilities)
+        ? body.capabilities.filter(
+            (entry): entry is "build" | "deploy" | "caddy" =>
+              ["build", "deploy", "caddy"].includes(String(entry)),
+          )
+        : undefined;
+      const heartbeatInput: {
+        workerId: string;
+        version: string | null;
+        capabilities?: Array<"build" | "deploy" | "caddy">;
+      } = {
+        workerId,
+        version:
+          typeof body.version === "string" && body.version.trim()
+            ? body.version.trim()
+            : null,
+      };
+
+      if (capabilities) {
+        heartbeatInput.capabilities = capabilities;
+      }
+
+      const updated = await workerService.heartbeat(heartbeatInput);
+
+      if (!updated) {
+        response.status(404).json({ error: "Worker not found" });
+        return;
+      }
+
+      sendSuccess(response, updated);
+    } catch (error) {
+      next(error);
+    }
+  },
+
   getJobManifest: async (request, response, next) => {
     try {
       const { jobId } = request.params;
@@ -127,7 +186,15 @@ export const workerController: WorkerController = {
         return;
       }
 
-      const manifest = await workerService.getJobManifest(jobId);
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const manifest = await workerService.getJobManifest(
+        jobId,
+        request.workerId,
+      );
 
       if (!manifest) {
         response.status(404).json({ error: "Job not found" });
@@ -169,7 +236,16 @@ export const workerController: WorkerController = {
         return;
       }
 
-      const updated = await workerService.updateJobStatus(jobId, patch);
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const updated = await workerService.updateJobStatus(
+        jobId,
+        request.workerId,
+        patch,
+      );
 
       if (!updated) {
         response.status(404).json({ error: "Job not found" });
@@ -206,7 +282,16 @@ export const workerController: WorkerController = {
         return;
       }
 
-      const updated = await workerService.appendJobLogs(jobId, chunk);
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const updated = await workerService.appendJobLogs(
+        jobId,
+        request.workerId,
+        chunk,
+      );
 
       if (!updated) {
         response.status(404).json({ error: "Job not found" });
@@ -228,7 +313,15 @@ export const workerController: WorkerController = {
         return;
       }
 
-      const cancelled = await workerService.isJobCancelled(jobId);
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const cancelled = await workerService.isJobCancelled(
+        jobId,
+        request.workerId,
+      );
 
       if (cancelled === null) {
         response.status(404).json({ error: "Job not found" });

@@ -141,6 +141,39 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    CREATE TABLE IF NOT EXISTS "ServerNode" (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      "workerUrl" text NOT NULL,
+      "routingHost" text NOT NULL,
+      status text NOT NULL DEFAULT 'unknown',
+      "lastHeartbeatAt" timestamp(3),
+      capabilities text NOT NULL DEFAULT '[]',
+      "workerSigningSecret" text NOT NULL,
+      "workerApiToken" text NOT NULL,
+      "allowInsecureWorkerHttp" boolean NOT NULL DEFAULT false,
+      version text,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ServerRegistrationToken" (
+      id text PRIMARY KEY,
+      "tokenHash" text NOT NULL UNIQUE,
+      "expiresAt" timestamp(3) NOT NULL,
+      "usedAt" timestamp(3),
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ServerRegistrationToken_expiresAt_idx"
+    ON "ServerRegistrationToken"("expiresAt");
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS "Domain" (
       id text PRIMARY KEY,
       domain text NOT NULL UNIQUE,
@@ -181,7 +214,9 @@ export async function ensureDatabaseSchema(): Promise<void> {
       ADD COLUMN IF NOT EXISTS branch text NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS "webhookSecret" text NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS "composeFile" text NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS "templateSlug" text;
+      ADD COLUMN IF NOT EXISTS "templateSlug" text,
+      ADD COLUMN IF NOT EXISTS "defaultBuildServerId" text,
+      ADD COLUMN IF NOT EXISTS "defaultDeployServerId" text;
   `);
 
   await query(`
@@ -213,6 +248,30 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Project"
+        ADD CONSTRAINT "Project_defaultBuildServerId_fkey"
+        FOREIGN KEY ("defaultBuildServerId") REFERENCES "ServerNode"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Project"
+        ADD CONSTRAINT "Project_defaultDeployServerId_fkey"
+        FOREIGN KEY ("defaultDeployServerId") REFERENCES "ServerNode"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS "Deployment" (
       id text PRIMARY KEY,
       "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
@@ -238,7 +297,11 @@ export async function ensureDatabaseSchema(): Promise<void> {
       ADD COLUMN IF NOT EXISTS "rollbackFromDeploymentId" text,
       ADD COLUMN IF NOT EXISTS "hostPorts" text NOT NULL DEFAULT '[]',
       ADD COLUMN IF NOT EXISTS "resolvedCompose" text NOT NULL DEFAULT '',
-      ADD COLUMN IF NOT EXISTS "cancellationRequestedAt" timestamp(3);
+      ADD COLUMN IF NOT EXISTS "cancellationRequestedAt" timestamp(3),
+      ADD COLUMN IF NOT EXISTS "buildServerId" text,
+      ADD COLUMN IF NOT EXISTS "deployServerId" text,
+      ADD COLUMN IF NOT EXISTS "runtimeHost" text,
+      ADD COLUMN IF NOT EXISTS "runtimePort" integer;
   `);
 
   await query(`
@@ -247,6 +310,30 @@ export async function ensureDatabaseSchema(): Promise<void> {
       ALTER TABLE "Deployment"
         ADD CONSTRAINT "Deployment_triggeredByUserId_fkey"
         FOREIGN KEY ("triggeredByUserId") REFERENCES "User"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Deployment"
+        ADD CONSTRAINT "Deployment_buildServerId_fkey"
+        FOREIGN KEY ("buildServerId") REFERENCES "ServerNode"(id)
+        ON DELETE SET NULL;
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END $$;
+  `);
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE "Deployment"
+        ADD CONSTRAINT "Deployment_deployServerId_fkey"
+        FOREIGN KEY ("deployServerId") REFERENCES "ServerNode"(id)
         ON DELETE SET NULL;
     EXCEPTION
       WHEN duplicate_object THEN NULL;

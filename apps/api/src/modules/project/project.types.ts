@@ -15,6 +15,10 @@ export type ProjectRecord = {
   webhookSecret: string;
   composeFile: string;
   templateSlug: string | null;
+  defaultBuildServerId: string | null;
+  defaultBuildServerName: string | null;
+  defaultDeployServerId: string | null;
+  defaultDeployServerName: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -23,6 +27,10 @@ export type DeploymentRecord = {
   id: string;
   projectId: string;
   triggeredByUserId: string | null;
+  buildServerId: string | null;
+  buildServerName: string | null;
+  deployServerId: string | null;
+  deployServerName: string | null;
   gitRef: string | null;
   rollbackFromDeploymentId: string | null;
   status: DeploymentStatus;
@@ -31,6 +39,8 @@ export type DeploymentRecord = {
   containerName: string | null;
   hostPort: number | null;
   hostPorts: number[];
+  runtimeHost: string | null;
+  runtimePort: number | null;
   resolvedCompose: string;
   logs: string;
   error: string | null;
@@ -51,6 +61,8 @@ export type CreateGitProjectInput = {
   environmentVariables: string;
   port: number;
   domain: string;
+  defaultBuildServerId: string | null;
+  defaultDeployServerId: string | null;
 };
 
 export type CreateComposeProjectInput = {
@@ -61,6 +73,8 @@ export type CreateComposeProjectInput = {
   composeFile: string;
   templateSlug: string | null;
   port: number;
+  defaultBuildServerId: string | null;
+  defaultDeployServerId: string | null;
 };
 
 export type CreateProjectInput =
@@ -78,6 +92,8 @@ export type UpdateProjectInput = Partial<{
   port: number;
   domain: string;
   composeFile: string;
+  defaultBuildServerId: string | null;
+  defaultDeployServerId: string | null;
 }>;
 
 export type DeploymentPatch = Partial<
@@ -89,6 +105,8 @@ export type DeploymentPatch = Partial<
     | "containerName"
     | "hostPort"
     | "hostPorts"
+    | "runtimeHost"
+    | "runtimePort"
     | "resolvedCompose"
     | "logs"
     | "error"

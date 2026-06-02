@@ -28,6 +28,23 @@ function optionalString(value: unknown, field: string): string | undefined {
   return value;
 }
 
+function optionalId(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value === null) {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 export function validateInstallRequest(body: unknown): ValidationResult {
   if (!body || typeof body !== "object") {
     return { success: false, error: "Body must be an object" };
@@ -54,6 +71,14 @@ export function validateInstallRequest(body: unknown): ValidationResult {
     const composeFile = optionalString(data.composeFile, "composeFile");
     if (composeFile !== undefined) {
       result.composeFile = composeFile;
+    }
+
+    const defaultDeployServerId = optionalId(
+      data.defaultDeployServerId,
+      "defaultDeployServerId",
+    );
+    if (defaultDeployServerId !== undefined) {
+      result.defaultDeployServerId = defaultDeployServerId;
     }
 
     return { success: true, data: result };

@@ -1,8 +1,10 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { env } from "../../config/env.js";
+import type { ServerNodeRecord } from "../server-node/server-node.types.js";
 
 const runJobPath = "/jobs/run";
+const cleanupPath = "/jobs/cleanup";
 
 function createSignature(input: {
   secret: string;
@@ -25,23 +27,19 @@ function createSignature(input: {
     .digest("hex")}`;
 }
 
-function assertWorkerConfig(): void {
-  if (!env.workerSigningSecret) {
-    throw new Error("GLIDE_WORKER_SIGNING_SECRET is required");
+function assertWorkerConfig(node: ServerNodeRecord): void {
+  if (!node.workerSigningSecret) {
+    throw new Error(`Worker signing secret is missing for ${node.name}`);
   }
 
-  if (!env.workerId) {
-    throw new Error("GLIDE_WORKER_ID is required");
-  }
+  const url = new URL(node.workerUrl);
 
-  if (!env.workerApiToken) {
-    throw new Error("GLIDE_WORKER_API_TOKEN is required");
-  }
-
-  const url = new URL(env.workerUrl);
-
-  if (url.protocol !== "https:" && !isPrivateWorkerHost(url.hostname)) {
-    throw new Error("GLIDE_WORKER_URL must use HTTPS outside local networks");
+  if (
+    url.protocol !== "https:" &&
+    !node.allowInsecureWorkerHttp &&
+    !isPrivateWorkerHost(url.hostname)
+  ) {
+    throw new Error("Worker URL must use HTTPS outside trusted networks");
   }
 }
 
@@ -84,42 +82,65 @@ function isPrivateWorkerHost(hostname: string): boolean {
 }
 
 export const workerClient = {
-  async sendRunJobRequest(jobId: string): Promise<void> {
-    assertWorkerConfig();
-
-    const method = "POST";
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const nonce = randomUUID();
-    const body = JSON.stringify({ jobId });
-    const signature = createSignature({
-      secret: env.workerSigningSecret,
-      method,
+  async sendRunJobRequest(jobId: string, node: ServerNodeRecord): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
       path: runJobPath,
-      timestamp,
-      nonce,
-      body,
+      body: { jobId },
     });
+  },
 
-    const response = await fetch(new URL(runJobPath, env.workerUrl), {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Glide-Worker-Id": env.workerId,
-        "X-Glide-Timestamp": timestamp,
-        "X-Glide-Nonce": nonce,
-        "X-Glide-Signature": signature,
-      },
-      body,
-      signal: AbortSignal.timeout(env.workerRequestTimeoutMs),
+  async sendCleanupRequest(
+    projectId: string,
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: cleanupPath,
+      body: { projectId },
     });
-
-    if (!response.ok) {
-      const details = await response.text().catch(() => "");
-      throw new Error(
-        `Worker rejected job request: ${response.status}${
-          details ? ` ${details}` : ""
-        }`,
-      );
-    }
   },
 };
+
+async function sendSignedWorkerRequest(input: {
+  node: ServerNodeRecord;
+  path: string;
+  body: Record<string, unknown>;
+}): Promise<void> {
+  assertWorkerConfig(input.node);
+
+  const method = "POST";
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = randomUUID();
+  const body = JSON.stringify(input.body);
+  const signature = createSignature({
+    secret: input.node.workerSigningSecret,
+    method,
+    path: input.path,
+    timestamp,
+    nonce,
+    body,
+  });
+
+  const response = await fetch(new URL(input.path, input.node.workerUrl), {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Glide-Worker-Id": input.node.id,
+      "X-Glide-Timestamp": timestamp,
+      "X-Glide-Nonce": nonce,
+      "X-Glide-Signature": signature,
+    },
+    body,
+    signal: AbortSignal.timeout(env.workerRequestTimeoutMs),
+  });
+
+  if (!response.ok) {
+    const details = await response.text().catch(() => "");
+    throw new Error(
+      `Worker ${input.node.name} rejected request: ${response.status}${
+        details ? ` ${details}` : ""
+      }`,
+    );
+  }
+}

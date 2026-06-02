@@ -3,6 +3,7 @@ import type {
   MarketplaceTemplate,
   MarketplaceTemplateSummary,
   Project,
+  ServerNode,
 } from "@glide/shared";
 import {
   CircleNotch,
@@ -21,6 +22,7 @@ import { Link, useNavigate } from "react-router";
 import { FormAlert } from "@/components/ui/form-alert";
 import { FormField } from "@/components/ui/form-field";
 import { PageHeading } from "@/components/ui/page-heading";
+import { ServerSelect } from "@/components/ui/server-select";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { errorMessage, formatRelativeTime, projectUrl } from "@/lib/project-helpers";
@@ -306,6 +308,7 @@ type InstallFormState = {
   domain: string;
   envValues: Record<string, string>;
   composeFile: string;
+  deployServerId: string;
 };
 
 function InstallTemplateDialog({
@@ -317,6 +320,7 @@ function InstallTemplateDialog({
 }) {
   const navigate = useNavigate();
   const [template, setTemplate] = useState<MarketplaceTemplate | null>(null);
+  const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
   const [form, setForm] = useState<InstallFormState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -328,19 +332,24 @@ function InstallTemplateDialog({
     setIsLoading(true);
     setError(null);
 
-    apiFetch<MarketplaceTemplate>(`/marketplace/templates/${slug}`)
-      .then((next) => {
+    Promise.all([
+      apiFetch<MarketplaceTemplate>(`/marketplace/templates/${slug}`),
+      apiFetch<ServerNode[]>("/server-nodes"),
+    ])
+      .then(([next, nodes]) => {
         if (cancelled) return;
         const initialEnv: Record<string, string> = {};
         for (const spec of next.env) {
           initialEnv[spec.key] = spec.default ?? "";
         }
         setTemplate(next);
+        setServerNodes(nodes);
         setForm({
           name: next.slug,
           domain: "",
           envValues: initialEnv,
           composeFile: next.composeFile,
+          deployServerId: "",
         });
       })
       .catch((err) => {
@@ -397,6 +406,7 @@ function InstallTemplateDialog({
           name: form.name.trim(),
           domain: form.domain.trim() || undefined,
           environmentVariables,
+          defaultDeployServerId: form.deployServerId || undefined,
           composeFile:
             form.composeFile === template.composeFile ? undefined : form.composeFile,
         }),
@@ -468,6 +478,20 @@ function InstallTemplateDialog({
                   )
                 }
                 placeholder="generated from name"
+              />
+              <ServerSelect
+                label="Deploy server"
+                nodes={serverNodes.filter((node) =>
+                  node.capabilities.includes("deploy"),
+                )}
+                value={form.deployServerId}
+                onChange={(value) =>
+                  setForm((current) =>
+                    current
+                      ? { ...current, deployServerId: value }
+                      : current,
+                  )
+                }
               />
             </div>
 

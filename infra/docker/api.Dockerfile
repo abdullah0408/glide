@@ -52,6 +52,7 @@ COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/packages/marketplace/dist packages/marketplace/dist
 COPY --from=build /app/packages/marketplace/templates packages/marketplace/templates
 COPY --from=build /app/apps/api/dist apps/api/dist
+COPY scripts/addserver.sh scripts/addserver.sh
 
 WORKDIR /app/apps/api
 

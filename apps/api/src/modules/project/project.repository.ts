@@ -45,46 +45,64 @@ function mapDeployment(row: RawDeploymentRow): DeploymentRecord {
 
 const projectSelect = `
   SELECT
-    id,
-    name,
-    kind,
-    "repositoryUrl",
-    branch,
-    "rootDirectory",
-    "buildCommand",
-    "startCommand",
-    "environmentVariables",
-    port,
-    domain,
-    "webhookSecret",
-    "composeFile",
-    "templateSlug",
-    "createdAt",
-    "updatedAt"
-  FROM "Project"
+    p.id,
+    p.name,
+    p.kind,
+    p."repositoryUrl",
+    p.branch,
+    p."rootDirectory",
+    p."buildCommand",
+    p."startCommand",
+    p."environmentVariables",
+    p.port,
+    p.domain,
+    p."webhookSecret",
+    p."composeFile",
+    p."templateSlug",
+    p."defaultBuildServerId",
+    build_node.name AS "defaultBuildServerName",
+    p."defaultDeployServerId",
+    deploy_node.name AS "defaultDeployServerName",
+    p."createdAt",
+    p."updatedAt"
+  FROM "Project" p
+  LEFT JOIN "ServerNode" build_node
+    ON build_node.id = p."defaultBuildServerId"
+  LEFT JOIN "ServerNode" deploy_node
+    ON deploy_node.id = p."defaultDeployServerId"
 `;
 
 const deploymentSelect = `
   SELECT
-    id,
-    "projectId",
-    "triggeredByUserId",
-    "gitRef",
-    "rollbackFromDeploymentId",
-    status,
-    "commitSha",
-    "imageTag",
-    "containerName",
-    "hostPort",
-    "hostPorts",
-    "resolvedCompose",
-    logs,
-    error,
-    "cancellationRequestedAt",
-    "createdAt",
-    "updatedAt",
-    "finishedAt"
-  FROM "Deployment"
+    d.id,
+    d."projectId",
+    d."triggeredByUserId",
+    d."buildServerId",
+    build_node.name AS "buildServerName",
+    d."deployServerId",
+    deploy_node.name AS "deployServerName",
+    d."gitRef",
+    d."rollbackFromDeploymentId",
+    d.status,
+    d."commitSha",
+    d."imageTag",
+    d."containerName",
+    d."hostPort",
+    d."hostPorts",
+    d."runtimeHost",
+    d."runtimePort",
+    d."resolvedCompose",
+    d.logs,
+    d.error,
+    d."cancellationRequestedAt",
+    d."createdAt",
+    d."updatedAt",
+    d."finishedAt"
+  FROM "Deployment" d
+  LEFT JOIN "ServerNode" build_node
+    ON build_node.id = d."buildServerId"
+  LEFT JOIN "ServerNode" deploy_node
+    ON deploy_node.id = d."deployServerId"
 `;
 
 const projectReturning = `
@@ -103,6 +121,10 @@ const projectReturning = `
     "webhookSecret",
     "composeFile",
     "templateSlug",
+    "defaultBuildServerId",
+    NULL::text AS "defaultBuildServerName",
+    "defaultDeployServerId",
+    NULL::text AS "defaultDeployServerName",
     "createdAt",
     "updatedAt"
 `;
@@ -112,6 +134,10 @@ const deploymentReturning = `
     id,
     "projectId",
     "triggeredByUserId",
+    "buildServerId",
+    NULL::text AS "buildServerName",
+    "deployServerId",
+    NULL::text AS "deployServerName",
     "gitRef",
     "rollbackFromDeploymentId",
     status,
@@ -120,6 +146,8 @@ const deploymentReturning = `
     "containerName",
     "hostPort",
     "hostPorts",
+    "runtimeHost",
+    "runtimePort",
     "resolvedCompose",
     logs,
     error,
@@ -170,10 +198,12 @@ export const projectRepository = {
           "webhookSecret",
           "composeFile",
           "templateSlug",
+          "defaultBuildServerId",
+          "defaultDeployServerId",
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW())
         ${projectReturning}
       `,
       [
@@ -191,6 +221,8 @@ export const projectRepository = {
         createId("webhook"),
         baseValues.composeFile,
         baseValues.templateSlug,
+        input.defaultBuildServerId,
+        input.defaultDeployServerId,
       ],
     );
 
@@ -201,7 +233,7 @@ export const projectRepository = {
     const rows = await query<ProjectRecord>(
       `
         ${projectSelect}
-        WHERE id = $1
+        WHERE p.id = $1
       `,
       [id],
     );
@@ -213,7 +245,7 @@ export const projectRepository = {
     const rows = await query<ProjectRecord>(
       `
         ${projectSelect}
-        WHERE domain = $1
+        WHERE p.domain = $1
       `,
       [domain],
     );
@@ -224,7 +256,7 @@ export const projectRepository = {
   findProjects(): Promise<ProjectRecord[]> {
     return query<ProjectRecord>(`
       ${projectSelect}
-      ORDER BY "createdAt" DESC
+      ORDER BY p."createdAt" DESC
     `);
   },
 
@@ -245,6 +277,8 @@ export const projectRepository = {
     projectId: string,
     triggeredByUserId: string | null,
     options: {
+      buildServerId?: string | null;
+      deployServerId?: string | null;
       gitRef?: string | null;
       rollbackFromDeploymentId?: string | null;
     } = {},
@@ -256,6 +290,8 @@ export const projectRepository = {
           id,
           "projectId",
           "triggeredByUserId",
+          "buildServerId",
+          "deployServerId",
           "gitRef",
           "rollbackFromDeploymentId",
           status,
@@ -263,13 +299,15 @@ export const projectRepository = {
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, 'queued'::"DeploymentStatus", '', NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued'::"DeploymentStatus", '', NOW(), NOW())
         ${deploymentReturning}
       `,
       [
         id,
         projectId,
         triggeredByUserId,
+        options.buildServerId ?? null,
+        options.deployServerId ?? null,
         options.gitRef ?? null,
         options.rollbackFromDeploymentId ?? null,
       ],
@@ -282,7 +320,7 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE id = $1
+        WHERE d.id = $1
       `,
       [id],
     );
@@ -297,8 +335,8 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE id = $1
-          AND "projectId" = $2
+        WHERE d.id = $1
+          AND d."projectId" = $2
       `,
       [id, projectId],
     );
@@ -312,8 +350,8 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE "projectId" = $1
-        ORDER BY "createdAt" DESC
+        WHERE d."projectId" = $1
+        ORDER BY d."createdAt" DESC
       `,
       [projectId],
     );
@@ -327,8 +365,8 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE "projectId" = $1
-        ORDER BY "createdAt" DESC
+        WHERE d."projectId" = $1
+        ORDER BY d."createdAt" DESC
         LIMIT 1
       `,
       [projectId],
@@ -354,27 +392,37 @@ export const projectRepository = {
 
   async findLatestDeployments(): Promise<Map<string, DeploymentRecord>> {
     const rows = await query<RawDeploymentRow>(`
-      SELECT DISTINCT ON ("projectId")
-        id,
-        "projectId",
-        "triggeredByUserId",
-        "gitRef",
-        "rollbackFromDeploymentId",
-        status,
-        "commitSha",
-        "imageTag",
-        "containerName",
-        "hostPort",
-        "hostPorts",
-        "resolvedCompose",
-        logs,
-        error,
-        "cancellationRequestedAt",
-        "createdAt",
-        "updatedAt",
-        "finishedAt"
-      FROM "Deployment"
-      ORDER BY "projectId", "createdAt" DESC
+      SELECT DISTINCT ON (d."projectId")
+        d.id,
+        d."projectId",
+        d."triggeredByUserId",
+        d."buildServerId",
+        build_node.name AS "buildServerName",
+        d."deployServerId",
+        deploy_node.name AS "deployServerName",
+        d."gitRef",
+        d."rollbackFromDeploymentId",
+        d.status,
+        d."commitSha",
+        d."imageTag",
+        d."containerName",
+        d."hostPort",
+        d."hostPorts",
+        d."runtimeHost",
+        d."runtimePort",
+        d."resolvedCompose",
+        d.logs,
+        d.error,
+        d."cancellationRequestedAt",
+        d."createdAt",
+        d."updatedAt",
+        d."finishedAt"
+      FROM "Deployment" d
+      LEFT JOIN "ServerNode" build_node
+        ON build_node.id = d."buildServerId"
+      LEFT JOIN "ServerNode" deploy_node
+        ON deploy_node.id = d."deployServerId"
+      ORDER BY d."projectId", d."createdAt" DESC
     `);
 
     return new Map(rows.map((row) => [row.projectId, mapDeployment(row)]));
@@ -435,6 +483,14 @@ export const projectRepository = {
       addAssignment('"composeFile"', input.composeFile);
     }
 
+    if (input.defaultBuildServerId !== undefined) {
+      addAssignment('"defaultBuildServerId"', input.defaultBuildServerId);
+    }
+
+    if (input.defaultDeployServerId !== undefined) {
+      addAssignment('"defaultDeployServerId"', input.defaultDeployServerId);
+    }
+
     if (assignments.length === 0) {
       return this.findProjectById(id);
     }
@@ -468,18 +524,20 @@ export const projectRepository = {
           "containerName" = COALESCE($5::text, "containerName"),
           "hostPort" = COALESCE($6::integer, "hostPort"),
           "hostPorts" = COALESCE($7::text, "hostPorts"),
-          "resolvedCompose" = COALESCE($8::text, "resolvedCompose"),
-          logs = COALESCE($9::text, logs),
+          "runtimeHost" = COALESCE($8::text, "runtimeHost"),
+          "runtimePort" = COALESCE($9::integer, "runtimePort"),
+          "resolvedCompose" = COALESCE($10::text, "resolvedCompose"),
+          logs = COALESCE($11::text, logs),
           error = CASE
-            WHEN $10::boolean THEN $11::text
+            WHEN $12::boolean THEN $13::text
             ELSE error
           END,
           "finishedAt" = CASE
-            WHEN $12::boolean THEN $13::timestamp
+            WHEN $14::boolean THEN $15::timestamp
             ELSE "finishedAt"
           END,
           "cancellationRequestedAt" = CASE
-            WHEN $14::boolean THEN $15::timestamp
+            WHEN $16::boolean THEN $17::timestamp
             ELSE "cancellationRequestedAt"
           END,
           "updatedAt" = NOW()
@@ -494,6 +552,8 @@ export const projectRepository = {
         patch.containerName ?? null,
         patch.hostPort ?? null,
         patch.hostPorts ? JSON.stringify(patch.hostPorts) : null,
+        patch.runtimeHost ?? null,
+        patch.runtimePort ?? null,
         patch.resolvedCompose ?? null,
         patch.logs ?? null,
         Object.hasOwn(patch, "error"),
@@ -511,10 +571,10 @@ export const projectRepository = {
   async findRecoverableQueuedDeployments(): Promise<DeploymentRecord[]> {
     const rows = await query<RawDeploymentRow>(`
       ${deploymentSelect}
-      WHERE status = 'queued'::"DeploymentStatus"
-        AND "finishedAt" IS NULL
-        AND "cancellationRequestedAt" IS NULL
-      ORDER BY "createdAt" ASC
+      WHERE d.status = 'queued'::"DeploymentStatus"
+        AND d."finishedAt" IS NULL
+        AND d."cancellationRequestedAt" IS NULL
+      ORDER BY d."createdAt" ASC
     `);
 
     return rows.map(mapDeployment);
@@ -526,14 +586,14 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE "projectId" = $1
-          AND status IN (
+        WHERE d."projectId" = $1
+          AND d.status IN (
             'queued'::"DeploymentStatus",
             'cloning'::"DeploymentStatus",
             'building'::"DeploymentStatus",
             'deploying'::"DeploymentStatus"
           )
-        ORDER BY "createdAt" DESC
+        ORDER BY d."createdAt" DESC
         LIMIT 1
       `,
       [projectId],
@@ -548,9 +608,9 @@ export const projectRepository = {
     const rows = await query<RawDeploymentRow>(
       `
         ${deploymentSelect}
-        WHERE "projectId" = $1
-          AND status = 'running'::"DeploymentStatus"
-        ORDER BY "createdAt" DESC
+        WHERE d."projectId" = $1
+          AND d.status = 'running'::"DeploymentStatus"
+        ORDER BY d."createdAt" DESC
         LIMIT 1
       `,
       [projectId],

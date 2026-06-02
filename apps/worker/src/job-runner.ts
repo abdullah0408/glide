@@ -61,6 +61,14 @@ function statusPayload(input: JobStatusPayload): JobStatusPayload {
     payload.hostPorts = input.hostPorts;
   }
 
+  if (input.runtimeHost !== undefined) {
+    payload.runtimeHost = input.runtimeHost;
+  }
+
+  if (input.runtimePort !== undefined) {
+    payload.runtimePort = input.runtimePort;
+  }
+
   if (input.resolvedCompose !== undefined) {
     payload.resolvedCompose = input.resolvedCompose;
   }
@@ -78,6 +86,41 @@ function statusPayload(input: JobStatusPayload): JobStatusPayload {
 
 async function runGitDeployment(job: GitJobManifest): Promise<void> {
   const writeLog = (chunk: string) => apiClient.appendJobLog(job.id, chunk);
+
+  if (job.phase === "deploy") {
+    if (!job.imageTag) {
+      throw new Error("Deploy phase requires an image tag");
+    }
+
+    await throwIfCancelled(job.id);
+    await dockerDeploymentService.pullRuntimeImage(
+      job.imageTag,
+      job.registry,
+      writeLog,
+    );
+    const container = await dockerDeploymentService.runImageContainer(
+      job,
+      job.imageTag,
+      writeLog,
+    );
+
+    await throwIfCancelled(job.id);
+    await apiClient.updateJobStatus(
+      job.id,
+      statusPayload({
+        status: "running",
+        containerName: container.containerName,
+        hostPort: container.hostPort,
+        finished: true,
+      }),
+    );
+    await writeLog(`\nDeployment is running at ${container.url}\n`);
+    dockerDeploymentService.followContainerLogs(
+      container.containerName,
+      writeLog,
+    );
+    return;
+  }
 
   await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(job.id, { status: "cloning" });
@@ -98,6 +141,65 @@ async function runGitDeployment(job: GitJobManifest): Promise<void> {
     clone.volumeName,
     writeLog,
   );
+
+  const imageTag = job.imageTag;
+
+  if (imageTag) {
+    const image = await dockerDeploymentService.packageRuntimeImage(
+      job,
+      clone.volumeName,
+      imageTag,
+      writeLog,
+    );
+
+    if (job.phase === "build") {
+      await dockerDeploymentService.pushRuntimeImage(
+        image.imageTag,
+        job.registry,
+        writeLog,
+      );
+      await apiClient.updateJobStatus(
+        job.id,
+        statusPayload({
+          status: "deploying",
+          imageTag: image.imageTag,
+        }),
+      );
+      await writeLog("\nBuild artifact pushed; waiting for deploy server.\n");
+      return;
+    }
+
+    await throwIfCancelled(job.id);
+    await apiClient.updateJobStatus(
+      job.id,
+      statusPayload({
+        status: "deploying",
+        imageTag: image.imageTag,
+      }),
+    );
+    const container = await dockerDeploymentService.runImageContainer(
+      job,
+      image.imageTag,
+      writeLog,
+    );
+
+    await throwIfCancelled(job.id);
+    await apiClient.updateJobStatus(
+      job.id,
+      statusPayload({
+        status: "running",
+        containerName: container.containerName,
+        hostPort: container.hostPort,
+        finished: true,
+      }),
+    );
+    await writeLog(`\nDeployment is running at ${container.url}\n`);
+    dockerDeploymentService.followContainerLogs(
+      container.containerName,
+      writeLog,
+    );
+    return;
+  }
 
   await throwIfCancelled(job.id);
   await apiClient.updateJobStatus(

@@ -79,12 +79,15 @@ export const githubController: GithubController = {
 
   getConnectUrl: async (request, response) => {
     try {
+      const origin = request.get("origin");
+      const host = request.get("host");
+
       sendSuccess(
         response,
         await githubService.buildConnectUrl({
-          origin: request.get("origin") ?? undefined,
-          host: request.get("host") ?? undefined,
           protocol: request.protocol,
+          ...(origin ? { origin } : {}),
+          ...(host ? { host } : {}),
         }),
       );
     } catch (error) {

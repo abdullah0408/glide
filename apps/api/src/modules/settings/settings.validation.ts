@@ -1,11 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { normalizeDomain } from "../domain/domain.validation.js";
-import type { UpdateDashboardDomainSettingsInput } from "./settings.types.js";
+import type {
+  UpdateDashboardDomainSettingsInput,
+  UpdateDeploymentSettingsInput,
+} from "./settings.types.js";
 
 type ValidationResult =
   | {
       success: true;
       data: UpdateDashboardDomainSettingsInput;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+type DeploymentSettingsValidationResult =
+  | {
+      success: true;
+      data: UpdateDeploymentSettingsInput;
     }
   | {
       success: false;
@@ -118,6 +131,86 @@ export function validateDashboardDomainSettings(
         error instanceof Error
           ? error.message
           : "invalid dashboard domain settings",
+    };
+  }
+}
+
+function normalizeNullableId(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function normalizeOptionalText(value: unknown, field: string): string {
+  if (value === undefined || value === null || value === "") {
+    return "";
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  return value.trim();
+}
+
+function normalizeWorkerImage(value: unknown): string {
+  const workerImage = normalizeOptionalText(value, "workerImage");
+  return workerImage || "ghcr.io/glide-sh/glide-worker:latest";
+}
+
+export function validateDeploymentSettings(
+  body: unknown,
+): DeploymentSettingsValidationResult {
+  if (!body || typeof body !== "object") {
+    return { success: false, error: "Body must be an object" };
+  }
+
+  const data = body as Record<string, unknown>;
+
+  try {
+    const registryPassword =
+      data.registryPassword === undefined
+        ? undefined
+        : normalizeNullableId(data.registryPassword, "registryPassword");
+
+    return {
+      success: true,
+      data: {
+        defaultBuildServerId: normalizeNullableId(
+          data.defaultBuildServerId,
+          "defaultBuildServerId",
+        ),
+        defaultDeployServerId: normalizeNullableId(
+          data.defaultDeployServerId,
+          "defaultDeployServerId",
+        ),
+        registryHost: normalizeOptionalText(data.registryHost, "registryHost"),
+        registryNamespace: normalizeOptionalText(
+          data.registryNamespace,
+          "registryNamespace",
+        ),
+        registryUsername: normalizeOptionalText(
+          data.registryUsername,
+          "registryUsername",
+        ),
+        ...(registryPassword !== undefined ? { registryPassword } : {}),
+        workerImage: normalizeWorkerImage(data.workerImage),
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "invalid deployment settings",
     };
   }
 }

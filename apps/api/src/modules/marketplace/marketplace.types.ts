@@ -4,4 +4,5 @@ export type InstallTemplateInput = {
   domain?: string;
   environmentVariables?: string;
   composeFile?: string;
+  defaultDeployServerId?: string | null;
 };

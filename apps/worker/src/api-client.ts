@@ -15,6 +15,7 @@ export type GitJobManifest = {
   id: string;
   projectId: string;
   kind: "git";
+  phase: "build" | "deploy" | "full";
   repositoryUrl: string;
   gitRef: string | null;
   rootDirectory: string;
@@ -22,6 +23,8 @@ export type GitJobManifest = {
   startCommand: string;
   environmentVariables: string;
   port: number;
+  imageTag: string | null;
+  registry: WorkerRegistryConfig | null;
   cloneToken?: string;
   cloneTokenExpiresAt?: string;
 };
@@ -30,12 +33,19 @@ export type ComposeJobManifest = {
   id: string;
   projectId: string;
   kind: "compose";
+  phase: "deploy";
   composeFile: string;
   environmentVariables: string;
   ports: WorkerComposePort[];
 };
 
 export type JobManifest = GitJobManifest | ComposeJobManifest;
+
+export type WorkerRegistryConfig = {
+  host: string;
+  username: string;
+  password: string;
+};
 
 export type JobStatusPayload = {
   status: DeploymentStatus;
@@ -44,6 +54,8 @@ export type JobStatusPayload = {
   containerName?: string;
   hostPort?: number;
   hostPorts?: number[];
+  runtimeHost?: string;
+  runtimePort?: number;
   resolvedCompose?: string;
   error?: string;
   finished?: boolean;
@@ -137,5 +149,18 @@ export const apiClient = {
       `/jobs/${encodeURIComponent(jobId)}/cancellation`,
     );
     return result.cancelled;
+  },
+
+  async sendHeartbeat(): Promise<void> {
+    await requestApi<unknown>("/heartbeat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        version: env.workerVersion,
+        capabilities: ["build", "deploy", "caddy"],
+      }),
+    });
   },
 };

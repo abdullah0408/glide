@@ -9,7 +9,20 @@ export const errorMiddleware: ErrorRequestHandler = (
 ) => {
   logger.error("request failed", { error });
 
-  response.status(500).json({
-    error: "Internal server error"
+  const status =
+    error &&
+    typeof error === "object" &&
+    "statusCode" in error &&
+    typeof error.statusCode === "number"
+      ? error.statusCode
+      : 500;
+
+  response.status(status).json({
+    error:
+      status === 500
+        ? "Internal server error"
+        : error instanceof Error
+          ? error.message
+          : "Request failed"
   });
 };

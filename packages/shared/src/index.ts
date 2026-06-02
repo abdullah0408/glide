@@ -15,6 +15,10 @@ export type DeploymentStatus = (typeof DEPLOYMENT_STATUSES)[number];
 export type Deployment = {
   id: string;
   projectId: string;
+  buildServerId: string | null;
+  buildServerName: string | null;
+  deployServerId: string | null;
+  deployServerName: string | null;
   gitRef: string | null;
   rollbackFromDeploymentId: string | null;
   status: DeploymentStatus;
@@ -23,6 +27,8 @@ export type Deployment = {
   containerName: string | null;
   hostPort: number | null;
   hostPorts: number[];
+  runtimeHost: string | null;
+  runtimePort: number | null;
   resolvedCompose: string;
   url: string | null;
   logs: string;
@@ -36,6 +42,10 @@ export type Deployment = {
 export type ProjectDeploymentSummary = Pick<
   Deployment,
   | "id"
+  | "buildServerId"
+  | "buildServerName"
+  | "deployServerId"
+  | "deployServerName"
   | "status"
   | "gitRef"
   | "rollbackFromDeploymentId"
@@ -44,6 +54,8 @@ export type ProjectDeploymentSummary = Pick<
   | "containerName"
   | "hostPort"
   | "hostPorts"
+  | "runtimeHost"
+  | "runtimePort"
   | "url"
   | "error"
   | "cancellationRequestedAt"
@@ -67,10 +79,52 @@ export type Project = {
   webhookSecret: string;
   composeFile: string;
   templateSlug: string | null;
+  defaultBuildServerId: string | null;
+  defaultBuildServerName: string | null;
+  defaultDeployServerId: string | null;
+  defaultDeployServerName: string | null;
   url: string;
   latestDeployment: ProjectDeploymentSummary | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type ServerNodeStatus = "online" | "offline" | "unknown";
+
+export type ServerNodeCapability = "build" | "deploy" | "caddy";
+
+export type ServerNode = {
+  id: string;
+  name: string;
+  workerUrl: string;
+  routingHost: string;
+  status: ServerNodeStatus;
+  lastHeartbeatAt: string | null;
+  capabilities: ServerNodeCapability[];
+  workerSigningSecretSet: boolean;
+  workerApiTokenSet: boolean;
+  allowInsecureWorkerHttp: boolean;
+  version: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ServerRegistrationToken = {
+  id: string;
+  token: string;
+  command: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
+export type DeploymentSettings = {
+  defaultBuildServerId: string | null;
+  defaultDeployServerId: string | null;
+  registryHost: string;
+  registryNamespace: string;
+  registryUsername: string;
+  registryPasswordSet: boolean;
+  workerImage: string;
 };
 
 export type FrameworkDetectionSlug =

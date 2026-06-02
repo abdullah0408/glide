@@ -19,7 +19,10 @@ import {
 import {
   PERMISSIONS,
   USER_ASSIGNABLE_PERMISSIONS,
+  type DeploymentSettings,
   type Permission,
+  type ServerNode,
+  type ServerRegistrationToken,
   type UserRole,
 } from "@glide/shared";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
@@ -36,6 +39,7 @@ type SettingsSection =
   | "github"
   | "password"
   | "sessions"
+  | "servers"
   | "dashboard-domain"
   | "email";
 
@@ -81,6 +85,12 @@ const settingsTabs: Array<{
   },
   { id: "password", icon: Key, label: "Password" },
   { id: "sessions", icon: ShieldCheck, label: "Sessions" },
+  {
+    id: "servers",
+    icon: Desktop,
+    label: "Servers",
+    requires: "super_admin",
+  },
   {
     id: "dashboard-domain",
     icon: GlobeHemisphereWest,
@@ -161,6 +171,7 @@ export function SettingsPage() {
           {activeSection === "github" ? <GithubSettingsCard /> : null}
           {activeSection === "password" ? <PasswordCard /> : null}
           {activeSection === "sessions" ? <SessionsCard /> : null}
+          {activeSection === "servers" ? <ServersSettingsCard /> : null}
           {activeSection === "dashboard-domain" ? (
             <DashboardDomainCard />
           ) : null}
@@ -1127,6 +1138,365 @@ function GithubSettingsCard() {
         </div>
       </form>
     </section>
+  );
+}
+
+type DeploymentSettingsForm = Omit<
+  DeploymentSettings,
+  "registryPasswordSet"
+> & {
+  registryPassword: string;
+  registryPasswordSet: boolean;
+};
+
+const emptyDeploymentSettingsForm: DeploymentSettingsForm = {
+  defaultBuildServerId: null,
+  defaultDeployServerId: null,
+  registryHost: "",
+  registryNamespace: "",
+  registryUsername: "",
+  registryPassword: "",
+  registryPasswordSet: false,
+  workerImage: "ghcr.io/glide-sh/glide-worker:latest",
+};
+
+function ServersSettingsCard() {
+  const [nodes, setNodes] = useState<ServerNode[]>([]);
+  const [form, setForm] = useState<DeploymentSettingsForm>(
+    emptyDeploymentSettingsForm,
+  );
+  const [registrationToken, setRegistrationToken] =
+    useState<ServerRegistrationToken | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [busyNodeId, setBusyNodeId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const [nextNodes, settings] = await Promise.all([
+        apiFetch<ServerNode[]>("/server-nodes"),
+        apiFetch<DeploymentSettings>("/settings/deployment"),
+      ]);
+      setNodes(nextNodes);
+      setForm({
+        ...settings,
+        registryPassword: "",
+        registryPasswordSet: settings.registryPasswordSet,
+      });
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load server settings."));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  function updateField<K extends keyof DeploymentSettingsForm>(
+    field: K,
+    value: DeploymentSettingsForm[K],
+  ) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSaving(true);
+    setError(null);
+    setMessage(null);
+
+    try {
+      const next = await apiFetch<DeploymentSettings>("/settings/deployment", {
+        method: "PUT",
+        body: JSON.stringify({
+          defaultBuildServerId: form.defaultBuildServerId || null,
+          defaultDeployServerId: form.defaultDeployServerId || null,
+          registryHost: form.registryHost,
+          registryNamespace: form.registryNamespace,
+          registryUsername: form.registryUsername,
+          ...(form.registryPassword
+            ? { registryPassword: form.registryPassword }
+            : {}),
+          workerImage: form.workerImage,
+        }),
+      });
+      setForm({
+        ...next,
+        registryPassword: "",
+        registryPasswordSet: next.registryPasswordSet,
+      });
+      setMessage("Deployment settings saved.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to save deployment settings."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function createToken() {
+    setError(null);
+    setMessage(null);
+
+    try {
+      setRegistrationToken(
+        await apiFetch<ServerRegistrationToken>(
+          "/server-nodes/registration-tokens",
+          {
+            method: "POST",
+            body: JSON.stringify({ workerImage: form.workerImage }),
+          },
+        ),
+      );
+    } catch (err) {
+      setError(errorMessage(err, "Unable to create add-server command."));
+    }
+  }
+
+  async function testNode(node: ServerNode) {
+    setBusyNodeId(node.id);
+    setError(null);
+    setMessage(null);
+
+    try {
+      const result = await apiFetch<{ ok: boolean; error?: string }>(
+        `/server-nodes/${node.id}/test`,
+        { method: "POST" },
+      );
+      setMessage(
+        result.ok
+          ? `${node.name} is reachable.`
+          : `${node.name} did not respond: ${result.error ?? "unknown error"}`,
+      );
+    } catch (err) {
+      setError(errorMessage(err, "Unable to test server."));
+    } finally {
+      setBusyNodeId(null);
+    }
+  }
+
+  async function deleteNode(node: ServerNode) {
+    if (!window.confirm(`Remove ${node.name}? Existing deployments keep their records.`)) {
+      return;
+    }
+
+    setBusyNodeId(node.id);
+    setError(null);
+
+    try {
+      await apiFetch(`/server-nodes/${node.id}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to remove server."));
+    } finally {
+      setBusyNodeId(null);
+    }
+  }
+
+  return (
+    <section className="rounded-md border border-border bg-background p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">
+            Servers
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Register worker/deploy servers and set deployment defaults.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void createToken()}
+          className="inline-flex h-8 items-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90"
+        >
+          <Plus size={13} />
+          Add server
+        </button>
+      </div>
+
+      {error ? <StatusMessage tone="error" message={error} /> : null}
+      {message ? <StatusMessage tone="success" message={message} /> : null}
+
+      {registrationToken ? (
+        <div className="mt-4 rounded-md border border-border bg-secondary/30 p-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-medium text-foreground">
+              Run this on the new server
+            </p>
+            <span className="font-mono text-[10px] text-muted-foreground">
+              Expires {formatRelativeTime(registrationToken.expiresAt)}
+            </span>
+          </div>
+          <pre className="mt-2 overflow-auto rounded-md bg-black p-3 font-mono text-[11px] leading-relaxed text-green-400">
+            {registrationToken.command}
+          </pre>
+        </div>
+      ) : null}
+
+      <form onSubmit={save} className="mt-5 flex flex-col gap-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <ServerSettingsSelect
+            label="Default build server"
+            nodes={nodes.filter((node) => node.capabilities.includes("build"))}
+            value={form.defaultBuildServerId ?? ""}
+            onChange={(value) => updateField("defaultBuildServerId", value || null)}
+          />
+          <ServerSettingsSelect
+            label="Default deploy server"
+            nodes={nodes.filter((node) => node.capabilities.includes("deploy"))}
+            value={form.defaultDeployServerId ?? ""}
+            onChange={(value) => updateField("defaultDeployServerId", value || null)}
+          />
+          <Field
+            label="Registry host"
+            value={form.registryHost}
+            placeholder="ghcr.io"
+            onChange={(value) => updateField("registryHost", value)}
+          />
+          <Field
+            label="Registry namespace"
+            value={form.registryNamespace}
+            placeholder="org-or-user"
+            onChange={(value) => updateField("registryNamespace", value)}
+          />
+          <Field
+            label="Registry username"
+            value={form.registryUsername}
+            onChange={(value) => updateField("registryUsername", value)}
+          />
+          <Field
+            label={
+              form.registryPasswordSet
+                ? "Registry password (set)"
+                : "Registry password"
+            }
+            type="password"
+            value={form.registryPassword}
+            placeholder={form.registryPasswordSet ? "Leave blank to keep" : ""}
+            onChange={(value) => updateField("registryPassword", value)}
+          />
+          <Field
+            label="Worker image"
+            value={form.workerImage}
+            onChange={(value) => updateField("workerImage", value)}
+          />
+        </div>
+
+        <div className="flex justify-end border-t border-border pt-4">
+          <button
+            type="submit"
+            disabled={isLoading || isSaving}
+            className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSaving ? "Saving..." : "Save server settings"}
+          </button>
+        </div>
+      </form>
+
+      <div className="mt-5 overflow-hidden rounded-md border border-border">
+        {nodes.length === 0 ? (
+          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            {isLoading ? "Loading servers..." : "No servers registered."}
+          </div>
+        ) : (
+          nodes.map((node, index) => (
+            <div
+              key={node.id}
+              className={[
+                "grid grid-cols-1 gap-3 px-4 py-3 md:grid-cols-[1fr_auto]",
+                index > 0 ? "border-t border-border" : "",
+              ].join(" ")}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-foreground">{node.name}</span>
+                  <span
+                    className={cn(
+                      "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase",
+                      node.status === "online"
+                        ? "border-chart-2/30 text-chart-2"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {node.status}
+                  </span>
+                  {node.allowInsecureWorkerHttp ? (
+                    <span className="rounded-sm border border-yellow-500/40 px-1.5 py-0.5 text-[10px] uppercase text-yellow-600 dark:text-yellow-400">
+                      HTTP
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                  {node.workerUrl} / route {node.routingHost}
+                </p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {node.capabilities.join(", ")} / heartbeat{" "}
+                  {node.lastHeartbeatAt
+                    ? formatRelativeTime(node.lastHeartbeatAt)
+                    : "never"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void testNode(node)}
+                  disabled={busyNodeId === node.id}
+                  className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {busyNodeId === node.id ? "Testing..." : "Test"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteNode(node)}
+                  disabled={busyNodeId === node.id}
+                  className="rounded-md border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ServerSettingsSelect({
+  label,
+  nodes,
+  onChange,
+  value,
+}: {
+  label: string;
+  nodes: ServerNode[];
+  onChange: (value: string) => void;
+  value: string;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+        {label}
+      </span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+      >
+        <option value="">None</option>
+        {nodes.map((node) => (
+          <option key={node.id} value={node.id}>
+            {node.name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

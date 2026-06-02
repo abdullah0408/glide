@@ -133,6 +133,19 @@ function normalizePort(value: unknown): number {
   return port;
 }
 
+function normalizeOptionalId(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 function normalizeEnvironmentVariables(value: unknown): string {
   if (value === undefined || value === null || value === "") {
     return "";
@@ -223,6 +236,14 @@ export function validateCreateProject(
           typeof data.domain === "string" && data.domain.trim()
             ? normalizeDomain(data.domain)
             : defaultProjectDomain(name, baseDomain),
+        defaultBuildServerId: normalizeOptionalId(
+          data.defaultBuildServerId,
+          "defaultBuildServerId",
+        ),
+        defaultDeployServerId: normalizeOptionalId(
+          data.defaultDeployServerId,
+          "defaultDeployServerId",
+        ),
       },
     };
   } catch (error) {
@@ -266,6 +287,14 @@ export function validateCreateComposeProject(
         composeFile: options.composeFile,
         templateSlug: options.templateSlug,
         port: options.primaryContainerPort,
+        defaultBuildServerId: normalizeOptionalId(
+          data.defaultBuildServerId,
+          "defaultBuildServerId",
+        ),
+        defaultDeployServerId: normalizeOptionalId(
+          data.defaultDeployServerId,
+          "defaultDeployServerId",
+        ),
       },
     };
   } catch (error) {
@@ -345,6 +374,20 @@ export function validateUpdateProject(body: unknown): UpdateValidationResult {
 
     if (data.domain !== undefined) {
       input.domain = normalizeDomain(normalizeText(data.domain, "domain"));
+    }
+
+    if (data.defaultBuildServerId !== undefined) {
+      input.defaultBuildServerId = normalizeOptionalId(
+        data.defaultBuildServerId,
+        "defaultBuildServerId",
+      );
+    }
+
+    if (data.defaultDeployServerId !== undefined) {
+      input.defaultDeployServerId = normalizeOptionalId(
+        data.defaultDeployServerId,
+        "defaultDeployServerId",
+      );
     }
 
     if (Object.keys(input).length === 0) {

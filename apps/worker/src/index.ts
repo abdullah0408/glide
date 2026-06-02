@@ -1,8 +1,14 @@
-import express, { type RequestHandler } from "express";
+import express, {
+  type Request,
+  type RequestHandler,
+  type Response,
+} from "express";
 import { env } from "./config.js";
 import { logger } from "./logger.js";
 import { acceptNonce, verifySignature } from "./security.js";
 import { isJobRunning, runVerifiedJob } from "./job-runner.js";
+import { apiClient } from "./api-client.js";
+import { dockerDeploymentService } from "./docker-deployment.service.js";
 
 const app = express();
 const parseRawJson = express.raw({ type: "application/json", limit: "4kb" });
@@ -19,7 +25,10 @@ app.get("/health", (_request, response) => {
   response.json({ success: true, data: { status: "ok" } });
 });
 
-const runJob: RequestHandler = (request, response) => {
+function readSignedBody(
+  request: Request,
+  response: Response,
+): unknown | null {
   const workerId = request.header("X-Glide-Worker-Id");
   const timestamp = request.header("X-Glide-Timestamp");
   const nonce = request.header("X-Glide-Nonce");
@@ -32,22 +41,22 @@ const runJob: RequestHandler = (request, response) => {
     response
       .status(503)
       .json({ error: "Worker signing secret is not configured" });
-    return;
+    return null;
   }
 
   if (!env.workerApiToken) {
     response.status(503).json({ error: "Worker API token is not configured" });
-    return;
+    return null;
   }
 
   if (!workerId || !timestamp || !nonce || !signature) {
     response.status(401).json({ error: "Missing signature headers" });
-    return;
+    return null;
   }
 
   if (workerId !== env.workerId) {
     response.status(401).json({ error: "Unknown worker" });
-    return;
+    return null;
   }
 
   const valid = verifySignature({
@@ -62,12 +71,12 @@ const runJob: RequestHandler = (request, response) => {
 
   if (!valid) {
     response.status(401).json({ error: "Invalid signature" });
-    return;
+    return null;
   }
 
   if (!acceptNonce(workerId, nonce)) {
     response.status(401).json({ error: "Replay detected" });
-    return;
+    return null;
   }
 
   let body: unknown;
@@ -76,6 +85,16 @@ const runJob: RequestHandler = (request, response) => {
     body = JSON.parse(rawBody);
   } catch {
     response.status(400).json({ error: "Invalid JSON body" });
+    return null;
+  }
+
+  return body;
+}
+
+const runJob: RequestHandler = (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
     return;
   }
 
@@ -98,7 +117,29 @@ const runJob: RequestHandler = (request, response) => {
   });
 };
 
+const cleanupJob: RequestHandler = (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { projectId } = body as { projectId?: unknown };
+
+  if (typeof projectId !== "string" || !projectId) {
+    response.status(400).json({ error: "projectId is required" });
+    return;
+  }
+
+  response.status(202).json({ success: true });
+
+  void dockerDeploymentService.cleanupProjectResources(projectId).catch((error) => {
+    logger.error("cleanup failed", { projectId, error });
+  });
+};
+
 app.post("/jobs/run", parseRawJson, runJob);
+app.post("/jobs/cleanup", parseRawJson, cleanupJob);
 
 app.listen(env.port, env.host, () => {
   logger.info("worker listening", {
@@ -106,4 +147,12 @@ app.listen(env.port, env.host, () => {
     port: env.port,
     workerId: env.workerId,
   });
+  void apiClient.sendHeartbeat().catch((error) => {
+    logger.warn("worker heartbeat failed", { error });
+  });
+  setInterval(() => {
+    void apiClient.sendHeartbeat().catch((error) => {
+      logger.warn("worker heartbeat failed", { error });
+    });
+  }, 30000).unref();
 });
