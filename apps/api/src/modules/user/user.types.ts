@@ -15,12 +15,11 @@ export type CreateUserInput = {
   name: string;
   email: string;
   password: string;
-  role: Exclude<UserRole, "super_admin">;
   permissions: Permission[];
   avatar?: string;
 };
 
-export type CreateUserRecord = Omit<CreateUserInput, "password" | "role"> & {
+export type CreateUserRecord = Omit<CreateUserInput, "password"> & {
   passwordHash: string;
   role: UserRole;
 };
@@ -28,7 +27,6 @@ export type CreateUserRecord = Omit<CreateUserInput, "password" | "role"> & {
 export type UpdateUserInput = {
   name?: string;
   email?: string;
-  role?: Exclude<UserRole, "super_admin">;
   permissions?: Permission[];
 };
 

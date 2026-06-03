@@ -9,7 +9,7 @@ let cache: { entries: AdminEmailRow[]; expiresAt: number } | null = null;
 const CACHE_TTL_MS = 60_000;
 
 export const emailRecipients = {
-  async getSuperAdmins(): Promise<AdminEmailRow[]> {
+  async getAdmins(): Promise<AdminEmailRow[]> {
     const now = Date.now();
 
     if (cache && cache.expiresAt > now) {
@@ -19,7 +19,7 @@ export const emailRecipients = {
     const rows = await query<AdminEmailRow>(`
       SELECT email, name
       FROM "User"
-      WHERE role = 'super_admin'
+      WHERE role = 'admin'
     `);
 
     cache = { entries: rows, expiresAt: now + CACHE_TTL_MS };

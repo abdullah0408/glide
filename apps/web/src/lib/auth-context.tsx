@@ -112,7 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasPermission = useCallback<AuthContextValue["hasPermission"]>(
     (permission) =>
-      user?.role === "super_admin" ||
+      user?.role === "admin" ||
       Boolean(user?.permissions.includes(permission)),
     [user],
   );

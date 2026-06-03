@@ -1,10 +1,4 @@
-import {
-  isPermission,
-  isUserRole,
-  USER_ASSIGNABLE_PERMISSIONS,
-  type Permission,
-  type UserRole,
-} from "@glide/shared";
+import { isPermission, type Permission } from "@glide/shared";
 import { passwordStrengthError } from "../auth/auth.validation.js";
 import type { CreateUserInput, UpdateUserInput } from "./user.types.js";
 
@@ -17,10 +11,6 @@ type ValidationResult<T> =
       success: false;
       error: string;
     };
-
-const userAssignablePermissionSet = new Set<string>(
-  USER_ASSIGNABLE_PERMISSIONS,
-);
 
 function asRecord(body: unknown): Record<string, unknown> {
   return typeof body === "object" && body !== null
@@ -77,18 +67,7 @@ function normalizeName(value: string): string {
   return name;
 }
 
-function normalizeRole(value: unknown): Exclude<UserRole, "super_admin"> {
-  if (!isUserRole(value) || value === "super_admin") {
-    throw new Error("role must be sub_admin or user");
-  }
-
-  return value;
-}
-
-function normalizePermissions(
-  value: unknown,
-  role: CreateUserInput["role"],
-): Permission[] {
+function normalizePermissions(value: unknown): Permission[] {
   if (value === undefined) {
     return [];
   }
@@ -100,17 +79,11 @@ function normalizePermissions(
   const permissions: Permission[] = [];
 
   for (const item of [...new Set(value)]) {
-    const permission = item;
-
-    if (!isPermission(permission)) {
-      throw new Error(`Invalid permission: ${String(permission)}`);
+    if (!isPermission(item)) {
+      throw new Error(`Invalid permission: ${String(item)}`);
     }
 
-    if (role === "user" && !userAssignablePermissionSet.has(permission)) {
-      throw new Error(`Permission is not assignable to users: ${permission}`);
-    }
-
-    permissions.push(permission);
+    permissions.push(item);
   }
 
   return permissions;
@@ -133,8 +106,7 @@ export function validateCreateUser(
       throw new Error(passwordError);
     }
 
-    const role = normalizeRole(data.role ?? "user");
-    const permissions = normalizePermissions(data.permissions, role);
+    const permissions = normalizePermissions(data.permissions);
     const avatar = readOptionalString(data, "avatar")?.trim();
 
     return {
@@ -143,7 +115,6 @@ export function validateCreateUser(
         name,
         email,
         password,
-        role,
         permissions,
         ...(avatar ? { avatar } : {}),
       },
@@ -173,18 +144,8 @@ export function validateUpdateUser(
       input.email = email;
     }
 
-    const role =
-      data.role === undefined ? undefined : normalizeRole(data.role);
-
-    if (role !== undefined) {
-      input.role = role;
-    }
-
     if (data.permissions !== undefined) {
-      input.permissions = normalizePermissions(
-        data.permissions,
-        role ?? "sub_admin",
-      );
+      input.permissions = normalizePermissions(data.permissions);
     }
 
     if (Object.keys(input).length === 0) {

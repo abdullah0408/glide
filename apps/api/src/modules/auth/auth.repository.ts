@@ -3,7 +3,6 @@ import {
   isPermission,
   isUserRole,
   PERMISSIONS,
-  USER_ASSIGNABLE_PERMISSIONS,
   type Permission,
   type UserRole,
 } from "@glide/shared";
@@ -47,6 +46,8 @@ function createSessionId(): string {
 }
 
 function normalizeRole(role: string): UserRole {
+  if (role === "super_admin") return "admin";
+  if (role === "sub_admin") return "user";
   return isUserRole(role) ? role : "user";
 }
 
@@ -54,17 +55,8 @@ function normalizePermissions(
   role: UserRole,
   permissions: string[] | null,
 ): Permission[] {
-  if (role === "super_admin") {
-    return [...PERMISSIONS];
-  }
-
-  const allowed =
-    role === "user" ? new Set<string>(USER_ASSIGNABLE_PERMISSIONS) : null;
-
-  return (permissions ?? []).filter(
-    (permission): permission is Permission =>
-      isPermission(permission) && (!allowed || allowed.has(permission)),
-  );
+  if (role === "admin") return [...PERMISSIONS];
+  return (permissions ?? []).filter((p): p is Permission => isPermission(p));
 }
 
 function toAuthSession(row: SessionRow): AuthSession {

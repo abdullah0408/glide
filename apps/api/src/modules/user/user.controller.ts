@@ -19,7 +19,8 @@ function mutationErrorStatus(reason: string): number {
       return 404;
     case "forbidden":
     case "self_permission_change":
-    case "super_admin_protected":
+    case "admin_protected":
+    case "escalation":
       return 403;
     default:
       return 400;
@@ -31,9 +32,11 @@ function mutationErrorMessage(reason: string): string {
     case "forbidden":
       return "Permission denied";
     case "self_permission_change":
-      return "You cannot change your own role, permissions, or delete yourself";
-    case "super_admin_protected":
-      return "The super admin account is protected";
+      return "You cannot change your own permissions or delete yourself";
+    case "admin_protected":
+      return "The admin account is protected";
+    case "escalation":
+      return "You cannot assign permissions you do not have";
     case "user_exists":
       return "User already exists";
     case "user_not_found":

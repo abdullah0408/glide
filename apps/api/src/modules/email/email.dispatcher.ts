@@ -7,7 +7,7 @@ import type { EmailEvent, EmailSettingsRecord } from "./email.types.js";
 import { sendThroughProvider } from "./transports/index.js";
 
 async function resolveRecipients(event: EmailEvent): Promise<string[]> {
-  const adminEntries = await emailRecipients.getSuperAdmins();
+  const adminEntries = await emailRecipients.getAdmins();
   const adminEmails = adminEntries.map((entry) => entry.email);
 
   switch (event.type) {

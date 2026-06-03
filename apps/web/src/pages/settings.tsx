@@ -18,7 +18,6 @@ import {
 } from "@phosphor-icons/react";
 import {
   PERMISSIONS,
-  USER_ASSIGNABLE_PERMISSIONS,
   type DeploymentSettings,
   type Permission,
   type ServerNode,
@@ -73,7 +72,7 @@ const settingsTabs: Array<{
   id: SettingsSection;
   icon: PhosphorIcon;
   label: string;
-  requires?: Permission | "super_admin";
+  requires?: Permission | "admin";
 }> = [
   { id: "permissions", icon: User, label: "My Permissions" },
   { id: "users", icon: UsersThree, label: "Users" },
@@ -89,19 +88,19 @@ const settingsTabs: Array<{
     id: "servers",
     icon: Desktop,
     label: "Servers",
-    requires: "super_admin",
+    requires: "admin",
   },
   {
     id: "dashboard-domain",
     icon: GlobeHemisphereWest,
     label: "Dashboard Domain",
-    requires: "super_admin",
+    requires: "admin",
   },
   {
     id: "email",
     icon: Envelope,
     label: "Email",
-    requires: "super_admin",
+    requires: "admin",
   },
 ];
 
@@ -113,15 +112,10 @@ export function SettingsPage() {
     if (tab.id === "users") {
       return (
         hasPermission("users:view") ||
-        hasPermission("sub_admins:view") ||
         hasPermission("users:create") ||
-        hasPermission("sub_admins:create") ||
         hasPermission("users:edit") ||
-        hasPermission("sub_admins:edit") ||
         hasPermission("users:delete") ||
-        hasPermission("sub_admins:delete") ||
-        hasPermission("users:permissions:edit") ||
-        hasPermission("sub_admins:permissions:edit")
+        hasPermission("users:permissions:edit")
       );
     }
 
@@ -137,8 +131,8 @@ export function SettingsPage() {
       return true;
     }
 
-    if (tab.requires === "super_admin") {
-      return user?.role === "super_admin";
+    if (tab.requires === "admin") {
+      return user?.role === "admin";
     }
 
     return hasPermission(tab.requires);
@@ -226,7 +220,6 @@ type UserFormState = {
   name: string;
   email: string;
   password: string;
-  role: Exclude<UserRole, "super_admin">;
   permissions: Permission[];
 };
 
@@ -235,7 +228,6 @@ const emptyUserForm: UserFormState = {
   name: "",
   email: "",
   password: "",
-  role: "user",
   permissions: [],
 };
 
@@ -250,38 +242,9 @@ function UsersCard() {
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = Boolean(form.id);
-  const canCreateSubAdmin = hasPermission("sub_admins:create");
-  const canCreateUser = hasPermission("users:create");
-  const creatableRoleOptions = [
-    ...(canCreateUser ? (["user"] as const) : []),
-    ...(canCreateSubAdmin ? (["sub_admin"] as const) : []),
-  ];
-  const roleOptions =
-    isEditing && !creatableRoleOptions.includes(form.role)
-      ? ([form.role, ...creatableRoleOptions] as Array<
-          Exclude<UserRole, "super_admin">
-        >)
-      : creatableRoleOptions;
-  const permissionOptions =
-    form.role === "user" ? USER_ASSIGNABLE_PERMISSIONS : PERMISSIONS;
-  const canEditFormIdentity =
-    !isEditing ||
-    hasPermission(form.role === "sub_admin" ? "sub_admins:edit" : "users:edit");
-  const canEditFormPermissions = hasPermission(
-    form.role === "sub_admin"
-      ? "sub_admins:permissions:edit"
-      : "users:permissions:edit",
-  );
-
-  useEffect(() => {
-    if (roleOptions.length > 0 && !roleOptions.includes(form.role)) {
-      setForm((current) => ({
-        ...current,
-        role: roleOptions[0] ?? "user",
-        permissions: [],
-      }));
-    }
-  }, [canCreateSubAdmin, canCreateUser, form.role, roleOptions]);
+  const canCreate = hasPermission("users:create");
+  const canEditIdentity = hasPermission("users:edit");
+  const canEditPermissions = hasPermission("users:permissions:edit");
 
   useEffect(() => {
     let cancelled = false;
@@ -315,10 +278,7 @@ function UsersCard() {
   }, []);
 
   function resetForm() {
-    setForm({
-      ...emptyUserForm,
-      role: roleOptions[0] ?? "user",
-    });
+    setForm(emptyUserForm);
   }
 
   function startEdit(user: ManagedUser) {
@@ -331,30 +291,14 @@ function UsersCard() {
       name: user.name,
       email: user.email,
       password: "",
-      role: user.role === "sub_admin" ? "sub_admin" : "user",
       permissions: user.permissions,
     });
     setMessage(null);
     setError(null);
   }
 
-  function updateRole(role: Exclude<UserRole, "super_admin">) {
-    const allowedPermissions =
-      role === "user" ? new Set<string>(USER_ASSIGNABLE_PERMISSIONS) : null;
-
-    setForm((current) => ({
-      ...current,
-      role,
-      permissions: allowedPermissions
-        ? current.permissions.filter((permission) =>
-            allowedPermissions.has(permission),
-          )
-        : current.permissions,
-    }));
-  }
-
   function togglePermission(permission: Permission) {
-    if (!canEditFormPermissions) {
+    if (!canEditPermissions) {
       return;
     }
 
@@ -367,30 +311,19 @@ function UsersCard() {
   }
 
   function canEditUser(user: ManagedUser): boolean {
-    if (user.role === "super_admin" || user.id === currentUser?.id) {
+    if (user.role === "admin" || user.id === currentUser?.id) {
       return false;
     }
 
-    return (
-      hasPermission(
-        user.role === "sub_admin" ? "sub_admins:edit" : "users:edit",
-      ) ||
-      hasPermission(
-        user.role === "sub_admin"
-          ? "sub_admins:permissions:edit"
-          : "users:permissions:edit",
-      )
-    );
+    return canEditIdentity || canEditPermissions;
   }
 
   function canDeleteUser(user: ManagedUser): boolean {
-    if (user.role === "super_admin" || user.id === currentUser?.id) {
+    if (user.role === "admin" || user.id === currentUser?.id) {
       return false;
     }
 
-    return hasPermission(
-      user.role === "sub_admin" ? "sub_admins:delete" : "users:delete",
-    );
+    return hasPermission("users:delete");
   }
 
   async function loadAfterMutation() {
@@ -412,13 +345,12 @@ function UsersCard() {
     try {
       const payload: Record<string, unknown> = {};
 
-      if (!isEditing || canEditFormIdentity) {
+      if (!isEditing || canEditIdentity) {
         payload.name = form.name.trim();
         payload.email = form.email.trim();
-        payload.role = form.role;
       }
 
-      if (!isEditing || canEditFormPermissions) {
+      if (!isEditing || canEditPermissions) {
         payload.permissions = form.permissions;
       }
 
@@ -473,7 +405,7 @@ function UsersCard() {
       <div>
         <h2 className="text-sm font-semibold text-foreground">Users</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Create users directly with a password and assign role permissions.
+          Create users directly with a password and assign permissions.
         </p>
       </div>
 
@@ -483,7 +415,7 @@ function UsersCard() {
         <StatusMessage tone="success" message={message} />
       ) : null}
 
-      {roleOptions.length > 0 ? (
+      {canCreate || isEditing ? (
         <form
           onSubmit={saveUser}
           className="flex flex-col gap-4 rounded-md border border-border bg-secondary/20 p-4"
@@ -507,7 +439,7 @@ function UsersCard() {
             <Field
               label="Name"
               value={form.name}
-              disabled={!canEditFormIdentity}
+              disabled={isEditing && !canEditIdentity}
               onChange={(value) =>
                 setForm((current) => ({ ...current, name: value }))
               }
@@ -516,7 +448,7 @@ function UsersCard() {
               label="Email"
               type="email"
               value={form.email}
-              disabled={!canEditFormIdentity}
+              disabled={isEditing && !canEditIdentity}
               onChange={(value) =>
                 setForm((current) => ({ ...current, email: value }))
               }
@@ -531,32 +463,11 @@ function UsersCard() {
                 }
               />
             ) : null}
-            <label className="flex flex-col gap-1.5">
-              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
-                Role
-              </span>
-              <select
-                value={form.role}
-                onChange={(event) =>
-                  updateRole(
-                    event.target.value as Exclude<UserRole, "super_admin">,
-                  )
-                }
-                disabled={!canEditFormIdentity}
-                className="rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
-              >
-                {roleOptions.map((role) => (
-                  <option key={role} value={role}>
-                    {roleLabel(role)}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
 
           <PermissionChecklist
-            disabled={!canEditFormPermissions}
-            permissions={permissionOptions}
+            disabled={!canEditPermissions}
+            permissions={PERMISSIONS}
             selected={form.permissions}
             onToggle={togglePermission}
           />
@@ -607,7 +518,7 @@ function UsersCard() {
                   {user.email}
                 </p>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {user.role === "super_admin"
+                  {user.role === "admin"
                     ? "All permissions"
                     : `${user.permissions.length} permissions`}
                 </p>
@@ -645,7 +556,7 @@ function UsersCard() {
 function PermissionsCard() {
   const { user } = useAuth();
   const permissions =
-    user?.role === "super_admin" ? PERMISSIONS : (user?.permissions ?? []);
+    user?.role === "admin" ? PERMISSIONS : (user?.permissions ?? []);
 
   return (
     <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
@@ -661,7 +572,7 @@ function PermissionsCard() {
 
       <div className="flex flex-wrap items-center gap-2">
         <RoleBadge role={user?.role ?? "user"} />
-        {user?.role === "super_admin" ? (
+        {user?.role === "admin" ? (
           <span className="rounded-md border border-chart-2/30 bg-chart-2/10 px-2 py-0.5 text-[11px] font-medium text-chart-2">
             All access
           </span>
@@ -727,10 +638,8 @@ function RoleBadge({ role }: { role: UserRole }) {
 
 function roleLabel(role: UserRole): string {
   switch (role) {
-    case "super_admin":
-      return "Super Admin";
-    case "sub_admin":
-      return "Sub Admin";
+    case "admin":
+      return "Admin";
     case "user":
       return "User";
   }

@@ -104,7 +104,7 @@ export const authService = {
         name: input.name,
         email: input.email,
         passwordHash,
-        role: "super_admin",
+        role: "admin",
         permissions: [],
       });
     } catch (error) {

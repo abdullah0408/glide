@@ -63,20 +63,24 @@ export async function ensureDatabaseSchema(): Promise<void> {
 
   await query(`
     UPDATE "User"
-    SET role = 'super_admin'
-    WHERE role = 'admin';
+    SET role = 'admin'
+    WHERE role = 'super_admin';
+  `);
+
+  await query(`
+    UPDATE "User"
+    SET role = 'user'
+    WHERE role = 'sub_admin';
+  `);
+
+  await query(`
+    DROP INDEX IF EXISTS "User_super_admin_once_idx";
   `);
 
   await query(`
     CREATE UNIQUE INDEX IF NOT EXISTS "User_admin_once_idx"
     ON "User" ((role))
     WHERE role = 'admin';
-  `);
-
-  await query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS "User_super_admin_once_idx"
-    ON "User" ((role))
-    WHERE role = 'super_admin';
   `);
 
   await query(`

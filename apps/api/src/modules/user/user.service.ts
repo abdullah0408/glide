@@ -1,18 +1,6 @@
-import {
-  USER_ASSIGNABLE_PERMISSIONS,
-  type Permission,
-  type UserRole,
-} from "@glide/shared";
+import type { Permission } from "@glide/shared";
 import { hashPassword } from "../../utils/password.js";
-import {
-  createPermissionForRole,
-  deletePermissionForRole,
-  editPermissionForRole,
-  hasPermission,
-  isSuperAdmin,
-  permissionsEditPermissionForRole,
-  viewPermissionForRole,
-} from "../auth/permissions.js";
+import { hasPermission, isAdmin } from "../auth/permissions.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
 import { userRepository } from "./user.repository.js";
 import type { CreateUserInput, UpdateUserInput, User } from "./user.types.js";
@@ -27,77 +15,18 @@ type UserMutationResult =
       reason:
         | "forbidden"
         | "self_permission_change"
-        | "super_admin_protected"
+        | "admin_protected"
         | "user_exists"
-        | "user_not_found";
+        | "user_not_found"
+        | "escalation";
     };
 
-const userAssignablePermissionSet = new Set<string>(
-  USER_ASSIGNABLE_PERMISSIONS,
-);
-
-function permissionAllowedForRole(
-  permission: Permission,
-  role: Exclude<UserRole, "super_admin">,
-): boolean {
-  return role === "sub_admin" || userAssignablePermissionSet.has(permission);
-}
-
-function permissionsAllowedForRole(
-  permissions: Permission[],
-  role: Exclude<UserRole, "super_admin">,
-): boolean {
-  return permissions.every((permission) =>
-    permissionAllowedForRole(permission, role),
-  );
-}
-
-function canViewRole(actor: User, role: UserRole): boolean {
-  if (isSuperAdmin(actor)) {
-    return true;
-  }
-
-  if (role === "super_admin") {
-    return false;
-  }
-
-  const permissions = [
-    viewPermissionForRole(role),
-    editPermissionForRole(role),
-    deletePermissionForRole(role),
-    permissionsEditPermissionForRole(role),
-    createPermissionForRole(role),
-  ];
-
-  return permissions.some(
-    (permission) => permission && hasPermission(actor, permission),
-  );
-}
-
-function canCreateRole(
+function canActorAssignPermissions(
   actor: User,
-  role: Exclude<UserRole, "super_admin">,
+  permissions: Permission[],
 ): boolean {
-  return hasPermission(actor, createPermissionForRole(role));
-}
-
-function canEditRole(actor: User, role: UserRole): boolean {
-  const permission = editPermissionForRole(role);
-  return Boolean(permission && hasPermission(actor, permission));
-}
-
-function canDeleteRole(actor: User, role: UserRole): boolean {
-  const permission = deletePermissionForRole(role);
-  return Boolean(permission && hasPermission(actor, permission));
-}
-
-function canEditPermissionsForRole(actor: User, role: UserRole): boolean {
-  const permission = permissionsEditPermissionForRole(role);
-  return Boolean(permission && hasPermission(actor, permission));
-}
-
-function visibleToActor(actor: User, user: User): boolean {
-  return actor.id === user.id || canViewRole(actor, user.role);
+  if (isAdmin(actor)) return true;
+  return permissions.every((p) => actor.permissions.includes(p));
 }
 
 export const userService = {
@@ -105,19 +34,18 @@ export const userService = {
     input: CreateUserInput,
     actor: User,
   ): Promise<UserMutationResult> {
-    if (!canCreateRole(actor, input.role)) {
+    if (!hasPermission(actor, "users:create")) {
       return { ok: false, reason: "forbidden" };
     }
 
-    if (
-      input.permissions.length > 0 &&
-      !canEditPermissionsForRole(actor, input.role)
-    ) {
-      return { ok: false, reason: "forbidden" };
-    }
+    if (input.permissions.length > 0) {
+      if (!hasPermission(actor, "users:permissions:edit")) {
+        return { ok: false, reason: "forbidden" };
+      }
 
-    if (!permissionsAllowedForRole(input.permissions, input.role)) {
-      return { ok: false, reason: "forbidden" };
+      if (!canActorAssignPermissions(actor, input.permissions)) {
+        return { ok: false, reason: "escalation" };
+      }
     }
 
     const existingUser = await userRepository.findByEmail(input.email);
@@ -131,7 +59,7 @@ export const userService = {
       name: input.name,
       email: input.email,
       passwordHash,
-      role: input.role,
+      role: "user",
       permissions: input.permissions,
       ...(input.avatar ? { avatar: input.avatar } : {}),
     });
@@ -156,39 +84,28 @@ export const userService = {
       return { ok: false, reason: "user_not_found" };
     }
 
-    const targetRole = target.role;
-
-    if (targetRole === "super_admin") {
-      return { ok: false, reason: "super_admin_protected" };
+    if (target.role === "admin") {
+      return { ok: false, reason: "admin_protected" };
     }
 
-    const changesIdentity =
-      input.name !== undefined ||
-      input.email !== undefined ||
-      input.role !== undefined;
-    const changesPermissions = input.permissions !== undefined;
-
-    if (changesIdentity && !canEditRole(actor, targetRole)) {
-      return { ok: false, reason: "forbidden" };
-    }
-
-    if (input.role && !canCreateRole(actor, input.role)) {
-      return { ok: false, reason: "forbidden" };
-    }
-
-    if ((input.role || input.permissions) && actor.id === target.id) {
+    if (input.permissions !== undefined && actor.id === target.id) {
       return { ok: false, reason: "self_permission_change" };
     }
 
-    const nextRole = input.role ?? targetRole;
+    const changesIdentity = input.name !== undefined || input.email !== undefined;
+    const changesPermissions = input.permissions !== undefined;
+
+    if (changesIdentity && !hasPermission(actor, "users:edit")) {
+      return { ok: false, reason: "forbidden" };
+    }
 
     if (changesPermissions) {
-      if (!canEditPermissionsForRole(actor, nextRole)) {
+      if (!hasPermission(actor, "users:permissions:edit")) {
         return { ok: false, reason: "forbidden" };
       }
 
-      if (!permissionsAllowedForRole(input.permissions ?? [], nextRole)) {
-        return { ok: false, reason: "forbidden" };
+      if (!canActorAssignPermissions(actor, input.permissions!)) {
+        return { ok: false, reason: "escalation" };
       }
     }
 
@@ -200,16 +117,7 @@ export const userService = {
       }
     }
 
-    const updateInput: UpdateUserInput = { ...input };
-
-    if (input.role !== undefined && input.permissions === undefined) {
-      const role = input.role;
-      updateInput.permissions = target.permissions.filter((permission) =>
-        permissionAllowedForRole(permission, role),
-      );
-    }
-
-    const user = await userRepository.update(id, updateInput);
+    const user = await userRepository.update(id, input);
 
     if (!user) {
       return { ok: false, reason: "user_not_found" };
@@ -231,15 +139,15 @@ export const userService = {
       return { ok: false, reason: "user_not_found" };
     }
 
-    if (target.role === "super_admin") {
-      return { ok: false, reason: "super_admin_protected" };
+    if (target.role === "admin") {
+      return { ok: false, reason: "admin_protected" };
     }
 
     if (actor.id === target.id) {
       return { ok: false, reason: "self_permission_change" };
     }
 
-    if (!canDeleteRole(actor, target.role)) {
+    if (!hasPermission(actor, "users:delete")) {
       return { ok: false, reason: "forbidden" };
     }
 
@@ -259,17 +167,18 @@ export const userService = {
   },
 
   async getUserById(id: string, actor: User): Promise<User | null> {
-    const user = await userRepository.findById(id);
-
-    if (!user || !visibleToActor(actor, user)) {
+    if (!isAdmin(actor) && !hasPermission(actor, "users:view") && actor.id !== id) {
       return null;
     }
 
-    return user;
+    return userRepository.findById(id);
   },
 
   async getUsers(actor: User): Promise<User[]> {
-    const users = await userRepository.findMany();
-    return users.filter((user) => visibleToActor(actor, user));
+    if (!isAdmin(actor) && !hasPermission(actor, "users:view")) {
+      return [actor];
+    }
+
+    return userRepository.findMany();
   },
 };
