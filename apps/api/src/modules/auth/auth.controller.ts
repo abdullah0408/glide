@@ -1,10 +1,6 @@
-import type { Request, RequestHandler, Response } from "express";
-import { isAllowedCorsOrigin } from "../../middlewares/cors.middleware.js";
+import type { Request, RequestHandler } from "express";
 import { sendSuccess } from "../../utils/api-response.js";
-import {
-  checkRateLimit,
-  clearRateLimit,
-} from "./auth-rate-limit.js";
+import { checkRateLimit, clearRateLimit } from "./auth-rate-limit.js";
 import { authService } from "./auth.service.js";
 import {
   clearSessionCookie,
@@ -143,17 +139,6 @@ function majorVersion(version: string): string {
   return version.split(".")[0] ?? version;
 }
 
-function rejectUntrustedOrigin(request: Request, response: Response): boolean {
-  const origin = request.headers.origin;
-
-  if (!origin || isAllowedCorsOrigin(origin, request.headers.host)) {
-    return false;
-  }
-
-  response.status(403).json({ error: "Untrusted request origin" });
-  return true;
-}
-
 export const authController: AuthController = {
   status: async (request, response, next) => {
     try {
@@ -167,10 +152,6 @@ export const authController: AuthController = {
 
   setup: async (request, response, next) => {
     try {
-      if (rejectUntrustedOrigin(request, response)) {
-        return;
-      }
-
       const limitKey = rateLimitKey(request, "setup");
       const limit = checkRateLimit(limitKey, {
         maxAttempts: 5,
@@ -180,8 +161,8 @@ export const authController: AuthController = {
       if (!limit.allowed) {
         response
           .status(429)
-          .setHeader("Retry-After", String(limit.retryAfterSeconds));
-        response.json({ error: "Too many setup attempts" });
+          .setHeader("Retry-After", String(limit.retryAfterSeconds))
+          .json({ error: "Too many setup attempts" });
         return;
       }
 
@@ -208,10 +189,6 @@ export const authController: AuthController = {
 
   login: async (request, response, next) => {
     try {
-      if (rejectUntrustedOrigin(request, response)) {
-        return;
-      }
-
       const validation = validateLogin(request.body);
 
       if (!validation.success) {
@@ -219,11 +196,7 @@ export const authController: AuthController = {
         return;
       }
 
-      const limitKey = rateLimitKey(
-        request,
-        "login",
-        validation.data.email,
-      );
+      const limitKey = rateLimitKey(request, "login", validation.data.email);
       const limit = checkRateLimit(limitKey, {
         maxAttempts: 8,
         windowMs: 15 * 60 * 1000,
@@ -232,8 +205,8 @@ export const authController: AuthController = {
       if (!limit.allowed) {
         response
           .status(429)
-          .setHeader("Retry-After", String(limit.retryAfterSeconds));
-        response.json({ error: "Too many login attempts" });
+          .setHeader("Retry-After", String(limit.retryAfterSeconds))
+          .json({ error: "Too many login attempts" });
         return;
       }
 
@@ -260,10 +233,6 @@ export const authController: AuthController = {
 
   logout: async (request, response, next) => {
     try {
-      if (rejectUntrustedOrigin(request, response)) {
-        return;
-      }
-
       await authService.logout(getSessionToken(request));
       clearSessionCookie(request, response);
       sendSuccess(response, { ok: true });
@@ -274,10 +243,6 @@ export const authController: AuthController = {
 
   changePassword: async (request, response, next) => {
     try {
-      if (rejectUntrustedOrigin(request, response)) {
-        return;
-      }
-
       const token = getSessionToken(request);
       const session = await authService.getSession(token);
 
@@ -305,8 +270,8 @@ export const authController: AuthController = {
       if (!limit.allowed) {
         response
           .status(429)
-          .setHeader("Retry-After", String(limit.retryAfterSeconds));
-        response.json({ error: "Too many password change attempts" });
+          .setHeader("Retry-After", String(limit.retryAfterSeconds))
+          .json({ error: "Too many password change attempts" });
         return;
       }
 
@@ -355,10 +320,6 @@ export const authController: AuthController = {
 
   revokeSession: async (request, response, next) => {
     try {
-      if (rejectUntrustedOrigin(request, response)) {
-        return;
-      }
-
       const sessionId =
         typeof request.params.sessionId === "string"
           ? request.params.sessionId.trim()

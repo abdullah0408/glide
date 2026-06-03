@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
 import { routes } from "./routes/index.js";
-import { corsMiddleware } from "./middlewares/cors.middleware.js";
+import { corsMiddleware, requireTrustedOrigin } from "./middlewares/cors.middleware.js";
 import { errorMiddleware } from "./middlewares/error.middleware.js";
 import { notFoundMiddleware } from "./middlewares/not-found.middleware.js";
 import { requestLoggerMiddleware } from "./middlewares/request-logger.middleware.js";
@@ -20,6 +20,7 @@ app.use(corsMiddleware);
 app.options("*", (_request, response) => {
   response.sendStatus(204);
 });
+app.use(requireTrustedOrigin);
 app.use(express.json({ limit: "256kb" }));
 app.use(requestLoggerMiddleware);
 

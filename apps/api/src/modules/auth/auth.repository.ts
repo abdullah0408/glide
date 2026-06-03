@@ -47,10 +47,6 @@ function createSessionId(): string {
 }
 
 function normalizeRole(role: string): UserRole {
-  if (role === "admin") {
-    return "super_admin";
-  }
-
   return isUserRole(role) ? role : "user";
 }
 
