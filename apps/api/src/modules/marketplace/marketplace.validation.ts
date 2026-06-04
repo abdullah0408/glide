@@ -1,93 +1,73 @@
 import type { MarketplaceTemplate } from "@glide/shared";
+import { z } from "zod/v4";
 import type { InstallTemplateInput } from "./marketplace.types.js";
+
+type ValidationResult<T> =
+  | {
+      success: true;
+      data: T;
+    }
+  | {
+      success: false;
+      error: string;
+    };
 
 const PORT_PLACEHOLDER_PATTERN = /\$\{(GLIDE_PORT(?:_\d+)?)\}/g;
 
-type ValidationResult =
-  | { success: true; data: InstallTemplateInput }
-  | { success: false; error: string };
+const requiredStringSchema = (field: string) =>
+  z
+    .string({ error: `${field} must be a string` })
+    .trim()
+    .min(1, { error: `${field} is required` });
 
-function asString(value: unknown, field: string): string {
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new Error(`${field} is required`);
-  }
-  return trimmed;
-}
+const optionalStringSchema = (field: string) =>
+  z.string({ error: `${field} must be a string` }).optional();
 
-function optionalString(value: unknown, field: string): string | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-  return value;
-}
+const optionalIdSchema = (field: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined) return undefined;
+      if (value === null) return null;
 
-function optionalId(value: unknown, field: string): string | null | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
+      return value.trim() || null;
+    });
 
-  if (value === null) {
-    return null;
-  }
+export function validateInstallRequest(
+  body: unknown,
+): ValidationResult<InstallTemplateInput> {
+  const schema = z
+    .object({
+      templateSlug: requiredStringSchema("templateSlug"),
+      name: requiredStringSchema("name"),
+      domain: optionalStringSchema("domain").transform((value) =>
+        value?.trim() ? value.trim() : undefined,
+      ),
+      environmentVariables: optionalStringSchema("environmentVariables"),
+      composeFile: optionalStringSchema("composeFile"),
+      defaultDeployServerId: optionalIdSchema("defaultDeployServerId"),
+    })
+    .transform((input): InstallTemplateInput => ({
+      templateSlug: input.templateSlug,
+      name: input.name,
+      ...(input.domain !== undefined ? { domain: input.domain } : {}),
+      ...(input.environmentVariables !== undefined
+        ? { environmentVariables: input.environmentVariables }
+        : {}),
+      ...(input.composeFile !== undefined ? { composeFile: input.composeFile } : {}),
+      ...(input.defaultDeployServerId !== undefined
+        ? { defaultDeployServerId: input.defaultDeployServerId }
+        : {}),
+    }));
 
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  const trimmed = value.trim();
-  return trimmed || null;
-}
-
-export function validateInstallRequest(body: unknown): ValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
-
-  const data = body as Record<string, unknown>;
-
-  try {
-    const result: InstallTemplateInput = {
-      templateSlug: asString(data.templateSlug, "templateSlug"),
-      name: asString(data.name, "name"),
-    };
-
-    const domain = optionalString(data.domain, "domain");
-    if (domain && domain.trim()) {
-      result.domain = domain.trim();
-    }
-
-    const env = optionalString(data.environmentVariables, "environmentVariables");
-    if (env !== undefined) {
-      result.environmentVariables = env;
-    }
-
-    const composeFile = optionalString(data.composeFile, "composeFile");
-    if (composeFile !== undefined) {
-      result.composeFile = composeFile;
-    }
-
-    const defaultDeployServerId = optionalId(
-      data.defaultDeployServerId,
-      "defaultDeployServerId",
-    );
-    if (defaultDeployServerId !== undefined) {
-      result.defaultDeployServerId = defaultDeployServerId;
-    }
-
-    return { success: true, data: result };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Invalid install request",
-    };
-  }
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }
 
 export function validateComposeAgainstTemplate(

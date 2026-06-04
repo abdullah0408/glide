@@ -1,119 +1,110 @@
 import { domainToASCII } from "node:url";
+import { z } from "zod/v4";
 import type { CreateDomainInput, UpdateDomainInput } from "./domain.types.js";
+
+type ValidationResult<T> =
+  | {
+      success: true;
+      data: T;
+    }
+  | {
+      success: false;
+      error: string;
+    };
 
 const DOMAIN_PATTERN =
   /^(?=.{1,253}$)(?!-)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-type DomainValidationResult =
-  | {
-      success: true;
-      data: CreateDomainInput;
+const projectIdSchema = z
+  .union([z.string({ error: "projectId must be a string" }), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return null;
     }
-  | {
-      success: false;
-      error: string;
-    };
 
-type UpdateDomainValidationResult =
-  | {
-      success: true;
-      data: UpdateDomainInput;
+    return value.trim() || null;
+  });
+
+const domainSchema = z
+  .string({ error: "domain must be a string" })
+  .transform((value) => value.trim().toLowerCase())
+  .superRefine((domain, ctx) => {
+    if (!domain) {
+      ctx.addIssue({ code: "custom", message: "domain is required" });
+      return;
     }
-  | {
-      success: false;
-      error: string;
-    };
 
-function normalizeProjectId(value: unknown): string | null {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
+    if (domain.includes("://")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "domain must not include a protocol",
+      });
+      return;
+    }
 
-  if (typeof value !== "string") {
-    throw new Error("projectId must be a string");
-  }
+    if (
+      domain.includes("/") ||
+      domain.includes("\\") ||
+      domain.includes("?") ||
+      domain.includes("#")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "domain must not include a path or query string",
+      });
+      return;
+    }
 
-  const trimmed = value.trim();
-  return trimmed || null;
-}
+    const withoutTrailingDot = domain.endsWith(".")
+      ? domain.slice(0, -1)
+      : domain;
+    const ascii = domainToASCII(withoutTrailingDot);
+
+    if (!ascii || !DOMAIN_PATTERN.test(ascii)) {
+      ctx.addIssue({ code: "custom", message: "domain must be a valid hostname" });
+    }
+  })
+  .transform((domain) => {
+    const withoutTrailingDot = domain.endsWith(".")
+      ? domain.slice(0, -1)
+      : domain;
+    return domainToASCII(withoutTrailingDot);
+  });
 
 export function normalizeDomain(input: unknown): string {
-  if (typeof input !== "string") {
-    throw new Error("domain must be a string");
-  }
-
-  const trimmed = input.trim().toLowerCase();
-
-  if (!trimmed) {
-    throw new Error("domain is required");
-  }
-
-  if (trimmed.includes("://")) {
-    throw new Error("domain must not include a protocol");
-  }
-
-  if (
-    trimmed.includes("/") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("?") ||
-    trimmed.includes("#")
-  ) {
-    throw new Error("domain must not include a path or query string");
-  }
-
-  const withoutTrailingDot = trimmed.endsWith(".")
-    ? trimmed.slice(0, -1)
-    : trimmed;
-  const ascii = domainToASCII(withoutTrailingDot);
-
-  if (!ascii || !DOMAIN_PATTERN.test(ascii)) {
-    throw new Error("domain must be a valid hostname");
-  }
-
-  return ascii;
+  return domainSchema.parse(input);
 }
 
-export function validateCreateDomain(body: unknown): DomainValidationResult {
-  const data =
-    typeof body === "object" && body !== null
-      ? (body as { domain?: unknown; projectId?: unknown })
-      : {};
+export function validateCreateDomain(
+  body: unknown,
+): ValidationResult<CreateDomainInput> {
+  const schema = z.object({
+    domain: domainSchema,
+    projectId: projectIdSchema,
+  });
 
-  try {
-    return {
-      success: true,
-      data: {
-        domain: normalizeDomain(data.domain),
-        projectId: normalizeProjectId(data.projectId),
-      },
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "invalid domain",
-    };
-  }
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }
 
 export function validateUpdateDomain(
   body: unknown,
-): UpdateDomainValidationResult {
-  const data =
-    typeof body === "object" && body !== null
-      ? (body as { projectId?: unknown })
-      : {};
+): ValidationResult<UpdateDomainInput> {
+  const schema = z.object({
+    projectId: projectIdSchema,
+  });
 
-  try {
-    return {
-      success: true,
-      data: {
-        projectId: normalizeProjectId(data.projectId),
-      },
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "invalid domain",
-    };
-  }
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }

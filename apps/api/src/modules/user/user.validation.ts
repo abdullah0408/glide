@@ -1,4 +1,5 @@
-import { isPermission, type Permission } from "@glide/shared";
+import { PERMISSIONS, type Permission } from "@glide/shared";
+import { z } from "zod/v4";
 import { passwordStrengthError } from "../auth/auth.validation.js";
 import type { CreateUserInput, UpdateUserInput } from "./user.types.js";
 
@@ -12,154 +13,117 @@ type ValidationResult<T> =
       error: string;
     };
 
-function asRecord(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null
-    ? (body as Record<string, unknown>)
-    : {};
-}
+const nameSchema = z
+  .string({ error: "name must be a string" })
+  .trim()
+  .min(1, { error: "name is required" })
+  .max(80, { error: "name is too long" });
 
-function readOptionalString(
-  body: Record<string, unknown>,
-  key: string,
-): string | undefined {
-  const value = body[key];
-  return typeof value === "string" ? value : undefined;
-}
+const emailSchema = z
+  .string({ error: "email must be a string" })
+  .trim()
+  .toLowerCase()
+  .min(1, { error: "email is required" })
+  .max(254, { error: "email is too long" })
+  .pipe(z.email({ error: "email must be valid" }));
 
-function requiredString(
-  body: Record<string, unknown>,
-  key: string,
-): string {
-  const value = readOptionalString(body, key)?.trim() ?? "";
+const permissionSchema = z.enum(PERMISSIONS, {
+  error: (issue) => `Invalid permission: ${String(issue.input)}`,
+});
 
-  if (!value) {
-    throw new Error(`${key} is required`);
-  }
+const permissionsArraySchema = z
+  .array(permissionSchema, { error: "permissions must be an array" })
+  .transform((permissions) => [...new Set(permissions)] as Permission[]);
 
-  return value;
-}
+const createPermissionsSchema = permissionsArraySchema
+  .optional()
+  .transform((permissions) => permissions ?? []);
 
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
+function passwordSchema(context: { email: string; name: string }): z.ZodType<string> {
+  return z.string({ error: "password must be a string" }).superRefine(
+    (password, ctx) => {
+      const error = passwordStrengthError(password, context);
 
-function validateEmail(email: string): void {
-  if (email.length > 254) {
-    throw new Error("email is too long");
-  }
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error("email must be valid");
-  }
-}
-
-function normalizeName(value: string): string {
-  const name = value.trim();
-
-  if (!name) {
-    throw new Error("name is required");
-  }
-
-  if (name.length > 80) {
-    throw new Error("name is too long");
-  }
-
-  return name;
-}
-
-function normalizePermissions(value: unknown): Permission[] {
-  if (value === undefined) {
-    return [];
-  }
-
-  if (!Array.isArray(value)) {
-    throw new Error("permissions must be an array");
-  }
-
-  const permissions: Permission[] = [];
-
-  for (const item of [...new Set(value)]) {
-    if (!isPermission(item)) {
-      throw new Error(`Invalid permission: ${String(item)}`);
-    }
-
-    permissions.push(item);
-  }
-
-  return permissions;
+      if (error) {
+        ctx.addIssue({ code: "custom", message: error });
+      }
+    },
+  );
 }
 
 export function validateCreateUser(
   body: unknown,
 ): ValidationResult<CreateUserInput> {
-  const data = asRecord(body);
+  const baseSchema = z.object({
+    name: nameSchema,
+    email: emailSchema,
+    password: z.string({ error: "password must be a string" }),
+    permissions: createPermissionsSchema,
+    avatar: z
+      .string({ error: "avatar must be a string" })
+      .trim()
+      .optional(),
+  });
 
-  try {
-    const name = normalizeName(requiredString(data, "name"));
-    const email = normalizeEmail(requiredString(data, "email"));
-    validateEmail(email);
-
-    const password = readOptionalString(data, "password") ?? "";
-    const passwordError = passwordStrengthError(password, { email, name });
-
-    if (passwordError) {
-      throw new Error(passwordError);
-    }
-
-    const permissions = normalizePermissions(data.permissions);
-    const avatar = readOptionalString(data, "avatar")?.trim();
-
-    return {
-      success: true,
-      data: {
-        name,
-        email,
-        password,
-        permissions,
-        ...(avatar ? { avatar } : {}),
-      },
-    };
-  } catch (error) {
+  const parsed = baseSchema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid user",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const password = passwordSchema({
+    email: parsed.data.email,
+    name: parsed.data.name,
+  }).safeParse(parsed.data.password);
+
+  if (!password.success) {
+    return {
+      success: false,
+      error: password.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+
+  return {
+    success: true,
+    data: {
+      name: parsed.data.name,
+      email: parsed.data.email,
+      password: password.data,
+      permissions: parsed.data.permissions,
+      ...(parsed.data.avatar ? { avatar: parsed.data.avatar } : {}),
+    },
+  };
 }
 
 export function validateUpdateUser(
   body: unknown,
 ): ValidationResult<UpdateUserInput> {
-  const data = asRecord(body);
-  const input: UpdateUserInput = {};
+  const schema = z
+    .object({
+      name: nameSchema.optional(),
+      email: emailSchema.optional(),
+      permissions: permissionsArraySchema.optional(),
+    })
+    .refine((input) => Object.keys(input).length > 0, {
+      error: "At least one field is required",
+    });
 
-  try {
-    if (data.name !== undefined) {
-      input.name = normalizeName(requiredString(data, "name"));
-    }
-
-    if (data.email !== undefined) {
-      const email = normalizeEmail(requiredString(data, "email"));
-      validateEmail(email);
-      input.email = email;
-    }
-
-    if (data.permissions !== undefined) {
-      input.permissions = normalizePermissions(data.permissions);
-    }
-
-    if (Object.keys(input).length === 0) {
-      return { success: false, error: "At least one field is required" };
-    }
-
-    return {
-      success: true,
-      data: input,
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid user update",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const input: UpdateUserInput = {};
+  if (parsed.data.name !== undefined) input.name = parsed.data.name;
+  if (parsed.data.email !== undefined) input.email = parsed.data.email;
+  if (parsed.data.permissions !== undefined) {
+    input.permissions = parsed.data.permissions;
+  }
+
+  return { success: true, data: input };
 }

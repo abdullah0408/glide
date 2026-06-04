@@ -1,60 +1,88 @@
 import { randomBytes } from "node:crypto";
+import { z } from "zod/v4";
 import { normalizeDomain } from "../domain/domain.validation.js";
 import type {
   UpdateDashboardDomainSettingsInput,
   UpdateDeploymentSettingsInput,
 } from "./settings.types.js";
 
-type ValidationResult =
+type ValidationResult<T> =
   | {
       success: true;
-      data: UpdateDashboardDomainSettingsInput;
+      data: T;
     }
   | {
       success: false;
       error: string;
     };
 
-type DeploymentSettingsValidationResult =
-  | {
-      success: true;
-      data: UpdateDeploymentSettingsInput;
+type DeploymentSettingsValidationResult = ValidationResult<UpdateDeploymentSettingsInput>;
+
+const optionalDashboardDomainSchema = z
+  .union([z.string({ error: "dashboardDomain must be a string" }), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return null;
     }
-  | {
-      success: false;
-      error: string;
-    };
 
-function normalizeOptionalDashboardDomain(value: unknown): string | null {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
+    return normalizeDomain(value);
+  });
 
-  return normalizeDomain(value);
-}
-
-function normalizeWildcardDomain(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new Error("wildcard domain must be a string");
-  }
-
-  const trimmed = value.trim().toLowerCase();
-
-  if (!trimmed.startsWith("*.")) {
-    throw new Error("wildcard domains must use the format *.example.com");
-  }
-
-  const baseDomain = normalizeDomain(trimmed.slice(2));
-  const wildcard = `*.${baseDomain}`;
-
-  for (const sample of generateWildcardSamples(baseDomain)) {
-    if (!matchesWildcard(sample, wildcard)) {
-      throw new Error(`${wildcard} did not match generated sample ${sample}`);
+const wildcardDomainSchema = z
+  .string({ error: "wildcard domain must be a string" })
+  .transform((value) => value.trim().toLowerCase())
+  .superRefine((value, ctx) => {
+    if (!value.startsWith("*.")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "wildcard domains must use the format *.example.com",
+      });
+      return;
     }
-  }
 
-  return wildcard;
-}
+    const baseDomain = normalizeDomain(value.slice(2));
+    const wildcard = `*.${baseDomain}`;
+
+    for (const sample of generateWildcardSamples(baseDomain)) {
+      if (!matchesWildcard(sample, wildcard)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${wildcard} did not match generated sample ${sample}`,
+        });
+        return;
+      }
+    }
+  })
+  .transform((value) => `*.${normalizeDomain(value.slice(2))}`);
+
+const nullableIdSchema = (field: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === null || value === "") {
+        return null;
+      }
+
+      return value.trim() || null;
+    });
+
+const optionalTextSchema = (field: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === null || value === "") {
+        return "";
+      }
+
+      return value.trim();
+    });
+
+const workerImageSchema = optionalTextSchema("workerImage").transform(
+  (workerImage) => workerImage || "ghcr.io/glide-sh/glide-worker:latest",
+);
 
 function uniqueDomains(domains: string[]): string[] {
   return [...new Set(domains)];
@@ -89,128 +117,72 @@ export function createWildcardChecks(
 
 export function validateDashboardDomainSettings(
   body: unknown,
-): ValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
-
-  const data = body as Record<string, unknown>;
-
-  try {
-    const wildcardDomains =
-      data.wildcardDomains === undefined ? [] : data.wildcardDomains;
-
-    if (!Array.isArray(wildcardDomains)) {
-      throw new Error("wildcardDomains must be an array");
-    }
-
-    const dashboardDomain = normalizeOptionalDashboardDomain(
-      data.dashboardDomain,
-    );
-    const normalizedWildcardDomains = uniqueDomains(
-      wildcardDomains
-        .filter((domain) => String(domain).trim())
-        .map(normalizeWildcardDomain),
-    );
-
-    if (!dashboardDomain && normalizedWildcardDomains.length > 0) {
-      throw new Error("dashboardDomain is required when wildcard domains are set");
-    }
-
-    return {
-      success: true,
-      data: {
-        dashboardDomain,
-        wildcardDomains: normalizedWildcardDomains,
+): ValidationResult<UpdateDashboardDomainSettingsInput> {
+  const schema = z
+    .object({
+      dashboardDomain: optionalDashboardDomainSchema,
+      wildcardDomains: z
+        .array(wildcardDomainSchema, {
+          error: "wildcardDomains must be an array",
+        })
+        .optional()
+        .default([])
+        .transform((domains) =>
+          uniqueDomains(domains.filter((domain) => String(domain).trim())),
+        ),
+    })
+    .refine(
+      (input) => input.dashboardDomain || input.wildcardDomains.length === 0,
+      {
+        error: "dashboardDomain is required when wildcard domains are set",
       },
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "invalid dashboard domain settings",
-    };
-  }
-}
+    );
 
-function normalizeNullableId(value: unknown, field: string): string | null {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
-
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  const trimmed = value.trim();
-  return trimmed || null;
-}
-
-function normalizeOptionalText(value: unknown, field: string): string {
-  if (value === undefined || value === null || value === "") {
-    return "";
-  }
-
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  return value.trim();
-}
-
-function normalizeWorkerImage(value: unknown): string {
-  const workerImage = normalizeOptionalText(value, "workerImage");
-  return workerImage || "ghcr.io/glide-sh/glide-worker:latest";
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }
 
 export function validateDeploymentSettings(
   body: unknown,
 ): DeploymentSettingsValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
+  const schema = z.object({
+    defaultBuildServerId: nullableIdSchema("defaultBuildServerId"),
+    defaultDeployServerId: nullableIdSchema("defaultDeployServerId"),
+    registryHost: optionalTextSchema("registryHost"),
+    registryNamespace: optionalTextSchema("registryNamespace"),
+    registryUsername: optionalTextSchema("registryUsername"),
+    registryPassword: nullableIdSchema("registryPassword").optional(),
+    workerImage: workerImageSchema,
+  });
 
-  const data = body as Record<string, unknown>;
-
-  try {
-    const registryPassword =
-      data.registryPassword === undefined
-        ? undefined
-        : normalizeNullableId(data.registryPassword, "registryPassword");
-
-    return {
-      success: true,
-      data: {
-        defaultBuildServerId: normalizeNullableId(
-          data.defaultBuildServerId,
-          "defaultBuildServerId",
-        ),
-        defaultDeployServerId: normalizeNullableId(
-          data.defaultDeployServerId,
-          "defaultDeployServerId",
-        ),
-        registryHost: normalizeOptionalText(data.registryHost, "registryHost"),
-        registryNamespace: normalizeOptionalText(
-          data.registryNamespace,
-          "registryNamespace",
-        ),
-        registryUsername: normalizeOptionalText(
-          data.registryUsername,
-          "registryUsername",
-        ),
-        ...(registryPassword !== undefined ? { registryPassword } : {}),
-        workerImage: normalizeWorkerImage(data.workerImage),
-      },
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "invalid deployment settings",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const registryPassword =
+    parsed.data.registryPassword === undefined
+      ? {}
+      : { registryPassword: parsed.data.registryPassword };
+
+  return {
+    success: true,
+    data: {
+      defaultBuildServerId: parsed.data.defaultBuildServerId,
+      defaultDeployServerId: parsed.data.defaultDeployServerId,
+      registryHost: parsed.data.registryHost,
+      registryNamespace: parsed.data.registryNamespace,
+      registryUsername: parsed.data.registryUsername,
+      ...registryPassword,
+      workerImage: parsed.data.workerImage,
+    },
+  };
 }

@@ -1,102 +1,88 @@
+import { z } from "zod/v4";
 import type {
   SaveConnectorConnectionInput,
   UpdateGithubSettingsInput,
 } from "./github.types.js";
 
 type ValidationResult<T> =
-  | { success: true; data: T }
-  | { success: false; error: string };
+  | {
+      success: true;
+      data: T;
+    }
+  | {
+      success: false;
+      error: string;
+    };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
+const optionalStringSchema = (field: string) =>
+  z.string({ error: `${field} must be a string` }).optional();
 
-function optionalString(value: unknown, field: string): string | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  return value;
-}
-
-function requiredString(value: unknown, field: string): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error(`${field} is required`);
-  }
-
-  return value.trim();
-}
+const requiredStringSchema = (field: string) =>
+  z
+    .string({ error: `${field} must be a string` })
+    .trim()
+    .min(1, { error: `${field} is required` });
 
 export function validateUpdateGithubSettings(
   body: unknown,
 ): ValidationResult<UpdateGithubSettingsInput> {
-  if (!isRecord(body)) {
-    return { success: false, error: "Body must be an object" };
-  }
+  const schema = z.object({
+    mode: z.enum(["none", "manual", "managed"], {
+      error: "mode must be none, manual, or managed",
+    }),
+    manualToken: optionalStringSchema("manualToken"),
+    connectorUrl: optionalStringSchema("connectorUrl"),
+  });
 
-  try {
-    const mode = body.mode;
-
-    if (mode !== "none" && mode !== "manual" && mode !== "managed") {
-      throw new Error("mode must be none, manual, or managed");
-    }
-
-    const manualToken = optionalString(body.manualToken, "manualToken");
-    const connectorUrl = optionalString(body.connectorUrl, "connectorUrl");
-
-    return {
-      success: true,
-      data: {
-        mode,
-        ...(manualToken !== undefined ? { manualToken } : {}),
-        ...(connectorUrl !== undefined ? { connectorUrl } : {}),
-      },
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Invalid GitHub settings",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const input: UpdateGithubSettingsInput = { mode: parsed.data.mode };
+  if (parsed.data.manualToken !== undefined) {
+    input.manualToken = parsed.data.manualToken;
+  }
+  if (parsed.data.connectorUrl !== undefined) {
+    input.connectorUrl = parsed.data.connectorUrl;
+  }
+
+  return { success: true, data: input };
 }
 
 export function validateConnectorConnection(
   body: unknown,
 ): ValidationResult<SaveConnectorConnectionInput> {
-  if (!isRecord(body)) {
-    return { success: false, error: "Body must be an object" };
-  }
+  const schema = z.object({
+    state: requiredStringSchema("state"),
+    connectionId: requiredStringSchema("connectionId"),
+    connectionSecret: requiredStringSchema("connectionSecret"),
+    installationId: requiredStringSchema("installationId"),
+    githubAccount: optionalStringSchema("githubAccount").transform((value) =>
+      value === undefined ? undefined : value.trim() || null,
+    ),
+  });
 
-  try {
-    const githubAccount = optionalString(body.githubAccount, "githubAccount");
-
-    return {
-      success: true,
-      data: {
-        state: requiredString(body.state, "state"),
-        connectionId: requiredString(body.connectionId, "connectionId"),
-        connectionSecret: requiredString(
-          body.connectionSecret,
-          "connectionSecret",
-        ),
-        installationId: requiredString(body.installationId, "installationId"),
-        ...(githubAccount !== undefined
-          ? { githubAccount: githubAccount.trim() || null }
-          : {}),
-      },
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Invalid GitHub connector connection",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const input: SaveConnectorConnectionInput = {
+    state: parsed.data.state,
+    connectionId: parsed.data.connectionId,
+    connectionSecret: parsed.data.connectionSecret,
+    installationId: parsed.data.installationId,
+  };
+  if (parsed.data.githubAccount !== undefined) {
+    input.githubAccount = parsed.data.githubAccount;
+  }
+
+  return { success: true, data: input };
 }

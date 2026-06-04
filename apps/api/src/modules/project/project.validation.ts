@@ -1,10 +1,21 @@
 import { domainToASCII } from "node:url";
+import { z } from "zod/v4";
 import { normalizeDomain } from "../domain/domain.validation.js";
 import type {
   CreateComposeProjectInput,
   CreateGitProjectInput,
   UpdateProjectInput,
 } from "./project.types.js";
+
+type ValidationResult<T> =
+  | {
+      success: true;
+      data: T;
+    }
+  | {
+      success: false;
+      error: string;
+    };
 
 const DEFAULT_BUILD_COMMAND = "npm run build";
 const DEFAULT_START_COMMAND = "npm run start";
@@ -15,167 +26,174 @@ const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-type GitValidationResult =
-  | {
-      success: true;
-      data: CreateGitProjectInput;
+const requiredText = (field: string) =>
+  z
+    .string({ error: `${field} must be a string` })
+    .trim()
+    .min(1, { error: `${field} is required` });
+
+const optionalIdSchema = (field: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === null || value === "") {
+        return null;
+      }
+
+      return value.trim() || null;
+    });
+
+const rootDirectorySchema = z
+  .union([z.string({ error: "rootDirectory must be a string" }), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return ".";
     }
-  | {
-      success: false;
-      error: string;
-    };
 
-type ComposeValidationResult =
-  | {
-      success: true;
-      data: CreateComposeProjectInput;
+    return value.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  })
+  .superRefine((rootDirectory, ctx) => {
+    if (!rootDirectory || rootDirectory === ".") {
+      return;
     }
-  | {
-      success: false;
-      error: string;
-    };
 
-type UpdateValidationResult =
-  | {
-      success: true;
-      data: UpdateProjectInput;
+    if (
+      rootDirectory.includes("..") ||
+      rootDirectory.includes("\\") ||
+      !SAFE_DIRECTORY_PATTERN.test(rootDirectory)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "rootDirectory must be a safe relative path",
+      });
     }
-  | {
-      success: false;
-      error: string;
-    };
+  })
+  .transform((rootDirectory) =>
+    !rootDirectory || rootDirectory === "." ? "." : rootDirectory,
+  );
 
-function normalizeText(value: unknown, field: string): string {
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
+const gitRefSchema = z
+  .union([z.string({ error: "branch must be a string" }), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return "";
+    }
 
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new Error(`${field} is required`);
-  }
+    return value
+      .trim()
+      .replace(/^refs\/heads\//, "")
+      .replace(/^\/+/, "")
+      .replace(/\/+$/, "");
+  })
+  .superRefine((branch, ctx) => {
+    if (!branch) {
+      return;
+    }
 
-  return trimmed;
-}
+    if (
+      branch.includes("..") ||
+      branch.includes("\\") ||
+      branch.startsWith("-") ||
+      !SAFE_GIT_REF_PATTERN.test(branch)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "branch must be a safe Git branch, tag, or commit ref",
+      });
+    }
+  });
 
-function normalizeRootDirectory(value: unknown): string {
-  if (value === undefined || value === null || value === "") {
-    return ".";
-  }
+const commandSchema = (field: string, fallback: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value, ctx) => {
+      if (value === undefined || value === null || value === "") {
+        return fallback;
+      }
 
-  const rootDirectory = normalizeText(value, "rootDirectory")
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "");
+      const normalized = value.trim();
+      if (!normalized) {
+        ctx.addIssue({ code: "custom", message: `${field} is required` });
+        return z.NEVER;
+      }
 
-  if (!rootDirectory || rootDirectory === ".") {
-    return ".";
-  }
+      return normalized;
+    });
 
-  if (
-    rootDirectory.includes("..") ||
-    rootDirectory.includes("\\") ||
-    !SAFE_DIRECTORY_PATTERN.test(rootDirectory)
-  ) {
-    throw new Error("rootDirectory must be a safe relative path");
-  }
+const portSchema = z
+  .union([z.number(), z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return DEFAULT_PORT;
+    }
 
-  return rootDirectory;
-}
+    return Number(value);
+  })
+  .refine((port) => Number.isInteger(port) && port >= 1 && port <= 65535, {
+    error: "port must be an integer between 1 and 65535",
+  });
+
+const environmentVariablesSchema = z
+  .union([z.string({ error: "environmentVariables must be a string" }), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return [];
+    }
+
+    return value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"));
+  })
+  .superRefine((lines, ctx) => {
+    for (const line of lines) {
+      const separatorIndex = line.indexOf("=");
+
+      if (separatorIndex <= 0) {
+        ctx.addIssue({
+          code: "custom",
+          message: "environmentVariables must use KEY=value lines",
+        });
+        return;
+      }
+
+      const key = line.slice(0, separatorIndex);
+
+      if (!ENV_KEY_PATTERN.test(key)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Invalid environment variable name: ${key}`,
+        });
+        return;
+      }
+    }
+  })
+  .transform((lines) => lines.join("\n"));
+
+const domainInputSchema = z
+  .string({ error: "domain must be a string" })
+  .transform((value) => normalizeDomain(value));
+
+const repositoryUrlSchema = requiredText("repositoryUrl").regex(GIT_URL_PATTERN, {
+  error: "repositoryUrl must be a GitHub repository URL",
+});
 
 export function normalizeGitRef(value: unknown): string {
-  if (value === undefined || value === null || value === "") {
-    return "";
-  }
-
-  const branch = normalizeText(value, "branch")
-    .replace(/^refs\/heads\//, "")
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "");
-
-  if (!branch) {
-    return "";
-  }
-
-  if (
-    branch.includes("..") ||
-    branch.includes("\\") ||
-    branch.startsWith("-") ||
-    !SAFE_GIT_REF_PATTERN.test(branch)
-  ) {
-    throw new Error("branch must be a safe Git branch, tag, or commit ref");
-  }
-
-  return branch;
+  return gitRefSchema.parse(value);
 }
 
-function normalizeCommand(
-  value: unknown,
-  fallback: string,
-  field: string,
-): string {
-  if (value === undefined || value === null || value === "") {
-    return fallback;
-  }
-
-  return normalizeText(value, field);
+export function normalizePort(value: unknown): number {
+  return portSchema.parse(value);
 }
 
-function normalizePort(value: unknown): number {
-  if (value === undefined || value === null || value === "") {
-    return DEFAULT_PORT;
-  }
-
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("port must be an integer between 1 and 65535");
-  }
-
-  return port;
-}
-
-function normalizeOptionalId(value: unknown, field: string): string | null {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
-
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  const trimmed = value.trim();
-  return trimmed || null;
-}
-
-function normalizeEnvironmentVariables(value: unknown): string {
-  if (value === undefined || value === null || value === "") {
-    return "";
-  }
-
-  if (typeof value === "string" && !value.trim()) {
-    return "";
-  }
-
-  const raw = normalizeText(value, "environmentVariables");
-  const lines = raw
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"));
-
-  for (const line of lines) {
-    const separatorIndex = line.indexOf("=");
-
-    if (separatorIndex <= 0) {
-      throw new Error("environmentVariables must use KEY=value lines");
-    }
-
-    const key = line.slice(0, separatorIndex);
-
-    if (!ENV_KEY_PATTERN.test(key)) {
-      throw new Error(`Invalid environment variable name: ${key}`);
-    }
-  }
-
-  return lines.join("\n");
+export function normalizeEnvironmentVariables(value: unknown): string {
+  return environmentVariablesSchema.parse(value);
 }
 
 function slugifyName(name: string): string {
@@ -195,63 +213,45 @@ export function defaultProjectDomain(name: string, baseDomain: string): string {
 export function validateCreateProject(
   body: unknown,
   baseDomain: string,
-): GitValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
+): ValidationResult<CreateGitProjectInput> {
+  const schema = z
+    .object({
+      name: requiredText("name"),
+      repositoryUrl: repositoryUrlSchema,
+      branch: gitRefSchema,
+      rootDirectory: rootDirectorySchema,
+      buildCommand: commandSchema("buildCommand", DEFAULT_BUILD_COMMAND),
+      startCommand: commandSchema("startCommand", DEFAULT_START_COMMAND),
+      environmentVariables: environmentVariablesSchema,
+      port: portSchema,
+      domain: domainInputSchema.optional(),
+      defaultBuildServerId: optionalIdSchema("defaultBuildServerId"),
+      defaultDeployServerId: optionalIdSchema("defaultDeployServerId"),
+    })
+    .transform((input): CreateGitProjectInput => ({
+      kind: "git",
+      name: input.name,
+      repositoryUrl: input.repositoryUrl,
+      branch: input.branch,
+      rootDirectory: input.rootDirectory,
+      buildCommand: input.buildCommand,
+      startCommand: input.startCommand,
+      environmentVariables: input.environmentVariables,
+      port: input.port,
+      domain: input.domain ?? defaultProjectDomain(input.name, baseDomain),
+      defaultBuildServerId: input.defaultBuildServerId,
+      defaultDeployServerId: input.defaultDeployServerId,
+    }));
 
-  const data = body as Record<string, unknown>;
-
-  try {
-    const name = normalizeText(data.name, "name");
-    const repositoryUrl = normalizeText(data.repositoryUrl, "repositoryUrl");
-
-    if (!GIT_URL_PATTERN.test(repositoryUrl)) {
-      throw new Error("repositoryUrl must be a GitHub repository URL");
-    }
-
-    return {
-      success: true,
-      data: {
-        kind: "git",
-        name,
-        repositoryUrl,
-        branch: normalizeGitRef(data.branch),
-        rootDirectory: normalizeRootDirectory(data.rootDirectory),
-        buildCommand: normalizeCommand(
-          data.buildCommand,
-          DEFAULT_BUILD_COMMAND,
-          "buildCommand",
-        ),
-        startCommand: normalizeCommand(
-          data.startCommand,
-          DEFAULT_START_COMMAND,
-          "startCommand",
-        ),
-        environmentVariables: normalizeEnvironmentVariables(
-          data.environmentVariables,
-        ),
-        port: normalizePort(data.port),
-        domain:
-          typeof data.domain === "string" && data.domain.trim()
-            ? normalizeDomain(data.domain)
-            : defaultProjectDomain(name, baseDomain),
-        defaultBuildServerId: normalizeOptionalId(
-          data.defaultBuildServerId,
-          "defaultBuildServerId",
-        ),
-        defaultDeployServerId: normalizeOptionalId(
-          data.defaultDeployServerId,
-          "defaultDeployServerId",
-        ),
-      },
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid project",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  return { success: true, data: parsed.data };
 }
 
 export function validateCreateComposeProject(
@@ -262,146 +262,99 @@ export function validateCreateComposeProject(
     templateSlug: string | null;
     primaryContainerPort: number;
   },
-): ComposeValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
+): ValidationResult<CreateComposeProjectInput> {
+  const schema = z
+    .object({
+      name: requiredText("name"),
+      domain: domainInputSchema.optional(),
+      environmentVariables: environmentVariablesSchema,
+      defaultBuildServerId: optionalIdSchema("defaultBuildServerId"),
+      defaultDeployServerId: optionalIdSchema("defaultDeployServerId"),
+    })
+    .transform((input): CreateComposeProjectInput => ({
+      kind: "compose",
+      name: input.name,
+      domain: input.domain ?? defaultProjectDomain(input.name, options.baseDomain),
+      environmentVariables: input.environmentVariables,
+      composeFile: options.composeFile,
+      templateSlug: options.templateSlug,
+      port: options.primaryContainerPort,
+      defaultBuildServerId: input.defaultBuildServerId,
+      defaultDeployServerId: input.defaultDeployServerId,
+    }));
 
-  const data = body as Record<string, unknown>;
-
-  try {
-    const name = normalizeText(data.name, "name");
-
-    return {
-      success: true,
-      data: {
-        kind: "compose",
-        name,
-        domain:
-          typeof data.domain === "string" && data.domain.trim()
-            ? normalizeDomain(data.domain)
-            : defaultProjectDomain(name, options.baseDomain),
-        environmentVariables: normalizeEnvironmentVariables(
-          data.environmentVariables,
-        ),
-        composeFile: options.composeFile,
-        templateSlug: options.templateSlug,
-        port: options.primaryContainerPort,
-        defaultBuildServerId: normalizeOptionalId(
-          data.defaultBuildServerId,
-          "defaultBuildServerId",
-        ),
-        defaultDeployServerId: normalizeOptionalId(
-          data.defaultDeployServerId,
-          "defaultDeployServerId",
-        ),
-      },
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid compose project",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  return { success: true, data: parsed.data };
 }
 
 export function normalizeProjectName(value: unknown): string {
-  return normalizeText(value, "name");
+  return requiredText("name").parse(value);
 }
 
-export {
-  defaultProjectDomain as defaultDomainForProjectName,
-  normalizeEnvironmentVariables,
-  normalizePort,
-};
+export { defaultProjectDomain as defaultDomainForProjectName };
 
-export function validateUpdateProject(body: unknown): UpdateValidationResult {
-  if (!body || typeof body !== "object") {
-    return { success: false, error: "Body must be an object" };
-  }
+export function validateUpdateProject(
+  body: unknown,
+): ValidationResult<UpdateProjectInput> {
+  const schema = z
+    .object({
+      name: requiredText("name").optional(),
+      repositoryUrl: repositoryUrlSchema.optional(),
+      branch: gitRefSchema.optional(),
+      rootDirectory: rootDirectorySchema.optional(),
+      buildCommand: commandSchema("buildCommand", DEFAULT_BUILD_COMMAND).optional(),
+      startCommand: commandSchema("startCommand", DEFAULT_START_COMMAND).optional(),
+      environmentVariables: environmentVariablesSchema.optional(),
+      port: portSchema.optional(),
+      domain: domainInputSchema.optional(),
+      defaultBuildServerId: optionalIdSchema("defaultBuildServerId").optional(),
+      defaultDeployServerId: optionalIdSchema("defaultDeployServerId").optional(),
+    })
+    .refine((input) => Object.keys(input).length > 0, {
+      error: "At least one field is required",
+    });
 
-  const data = body as Record<string, unknown>;
-  const input: UpdateProjectInput = {};
-
-  try {
-    if (data.name !== undefined) {
-      input.name = normalizeText(data.name, "name");
-    }
-
-    if (data.repositoryUrl !== undefined) {
-      const repositoryUrl = normalizeText(data.repositoryUrl, "repositoryUrl");
-
-      if (!GIT_URL_PATTERN.test(repositoryUrl)) {
-        throw new Error("repositoryUrl must be a GitHub repository URL");
-      }
-
-      input.repositoryUrl = repositoryUrl;
-    }
-
-    if (data.branch !== undefined) {
-      input.branch = normalizeGitRef(data.branch);
-    }
-
-    if (data.rootDirectory !== undefined) {
-      input.rootDirectory = normalizeRootDirectory(data.rootDirectory);
-    }
-
-    if (data.buildCommand !== undefined) {
-      input.buildCommand = normalizeCommand(
-        data.buildCommand,
-        DEFAULT_BUILD_COMMAND,
-        "buildCommand",
-      );
-    }
-
-    if (data.startCommand !== undefined) {
-      input.startCommand = normalizeCommand(
-        data.startCommand,
-        DEFAULT_START_COMMAND,
-        "startCommand",
-      );
-    }
-
-    if (data.environmentVariables !== undefined) {
-      input.environmentVariables = normalizeEnvironmentVariables(
-        data.environmentVariables,
-      );
-    }
-
-    if (data.port !== undefined) {
-      input.port = normalizePort(data.port);
-    }
-
-    if (data.domain !== undefined) {
-      input.domain = normalizeDomain(normalizeText(data.domain, "domain"));
-    }
-
-    if (data.defaultBuildServerId !== undefined) {
-      input.defaultBuildServerId = normalizeOptionalId(
-        data.defaultBuildServerId,
-        "defaultBuildServerId",
-      );
-    }
-
-    if (data.defaultDeployServerId !== undefined) {
-      input.defaultDeployServerId = normalizeOptionalId(
-        data.defaultDeployServerId,
-        "defaultDeployServerId",
-      );
-    }
-
-    if (Object.keys(input).length === 0) {
-      return { success: false, error: "At least one field is required" };
-    }
-
-    return {
-      success: true,
-      data: input,
-    };
-  } catch (error) {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "invalid project update",
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
     };
   }
+
+  const input: UpdateProjectInput = {};
+  if (parsed.data.name !== undefined) input.name = parsed.data.name;
+  if (parsed.data.repositoryUrl !== undefined) {
+    input.repositoryUrl = parsed.data.repositoryUrl;
+  }
+  if (parsed.data.branch !== undefined) input.branch = parsed.data.branch;
+  if (parsed.data.rootDirectory !== undefined) {
+    input.rootDirectory = parsed.data.rootDirectory;
+  }
+  if (parsed.data.buildCommand !== undefined) {
+    input.buildCommand = parsed.data.buildCommand;
+  }
+  if (parsed.data.startCommand !== undefined) {
+    input.startCommand = parsed.data.startCommand;
+  }
+  if (parsed.data.environmentVariables !== undefined) {
+    input.environmentVariables = parsed.data.environmentVariables;
+  }
+  if (parsed.data.port !== undefined) input.port = parsed.data.port;
+  if (parsed.data.domain !== undefined) input.domain = parsed.data.domain;
+  if (parsed.data.defaultBuildServerId !== undefined) {
+    input.defaultBuildServerId = parsed.data.defaultBuildServerId;
+  }
+  if (parsed.data.defaultDeployServerId !== undefined) {
+    input.defaultDeployServerId = parsed.data.defaultDeployServerId;
+  }
+
+  return { success: true, data: input };
 }

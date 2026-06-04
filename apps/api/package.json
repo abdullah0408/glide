@@ -19,7 +19,8 @@
     "express": "^4.21.2",
     "nodemailer": "^6.9.16",
     "pg": "^8.20.0",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@glide/config": "workspace:*",

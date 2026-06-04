@@ -1,3 +1,5 @@
+import { z } from "zod/v4";
+
 const GIT_URL_PATTERN =
   /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?|git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/;
 
@@ -5,52 +7,34 @@ type DetectFrameworkInput = {
   repositoryUrl: string;
 };
 
-type ValidationResult =
+type ValidationResult<T> =
   | {
       success: true;
-      data: DetectFrameworkInput;
+      data: T;
     }
   | {
       success: false;
       error: string;
     };
 
-function normalizeText(value: unknown, field: string): string {
-  if (typeof value !== "string") {
-    throw new Error(`${field} must be a string`);
-  }
-
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new Error(`${field} is required`);
-  }
-
-  return trimmed;
-}
+const schema = z.object({
+  repositoryUrl: z
+    .string({ error: "repositoryUrl must be a string" })
+    .trim()
+    .min(1, { error: "repositoryUrl is required" })
+    .regex(GIT_URL_PATTERN, {
+      error: "repositoryUrl must be a GitHub repository URL",
+    }),
+});
 
 export function validateDetectFrameworkRequest(
   body: unknown,
-): ValidationResult {
-  const data = body as Record<string, unknown>;
-
-  try {
-    const repositoryUrl = normalizeText(data.repositoryUrl, "repositoryUrl");
-
-    if (!GIT_URL_PATTERN.test(repositoryUrl)) {
-      throw new Error("repositoryUrl must be a GitHub repository URL");
-    }
-
-    return {
-      success: true,
-      data: {
-        repositoryUrl,
-      },
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error:
-        error instanceof Error ? error.message : "invalid framework detection",
-    };
-  }
+): ValidationResult<DetectFrameworkInput> {
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }

@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import type {
   ChangePasswordInput,
   LoginInput,
@@ -27,35 +28,50 @@ const COMMON_PASSWORDS = new Set([
   "glidepassword",
 ]);
 
-function asRecord(body: unknown): Record<string, unknown> {
-  return typeof body === "object" && body !== null
-    ? (body as Record<string, unknown>)
-    : {};
-}
+const emailSchema = z.preprocess(
+  (value) => (value === undefined ? "" : value),
+  z
+    .string({ error: "email must be a string" })
+    .trim()
+    .toLowerCase()
+    .min(1, { error: "email is required" })
+    .max(254, { error: "email is too long" })
+    .pipe(z.email({ error: "email must be valid" })),
+);
 
-function readString(body: Record<string, unknown>, key: string): string {
-  const value = body[key];
-  return typeof value === "string" ? value : "";
-}
+const nameSchema = z.preprocess(
+  (value) => (value === undefined ? "" : value),
+  z
+    .string({ error: "name must be a string" })
+    .trim()
+    .min(1, { error: "name is required" })
+    .max(80, { error: "name is too long" }),
+);
 
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
+const passwordStringSchema = z.preprocess(
+  (value) => (value === undefined ? "" : value),
+  z.string({ error: "password must be a string" }),
+);
+const currentPasswordSchema = z.preprocess(
+  (value) => (value === undefined ? "" : value),
+  z
+    .string({ error: "current password must be a string" })
+    .min(1, { error: "current password is required" }),
+);
 
-function validateEmail(email: string): string | null {
-  if (!email) {
-    return "email is required";
-  }
+function passwordStrengthSchema(
+  context: { email?: string; name?: string } = {},
+): z.ZodType<string> {
+  return z.preprocess(
+    (value) => (value === undefined ? "" : value),
+    z.string({ error: "password must be a string" }).superRefine((password, ctx) => {
+      const error = passwordStrengthError(password, context);
 
-  if (email.length > 254) {
-    return "email is too long";
-  }
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return "email must be valid";
-  }
-
-  return null;
+      if (error) {
+        ctx.addIssue({ code: "custom", message: error });
+      }
+    }),
+  );
 }
 
 export function passwordStrengthError(
@@ -111,92 +127,79 @@ export function passwordStrengthError(
 }
 
 export function validateSetupRoot(body: unknown): ValidationResult<SetupRootInput> {
-  const data = asRecord(body);
-  const name = readString(data, "name").trim();
-  const email = normalizeEmail(readString(data, "email"));
-  const password = readString(data, "password");
+  const baseSchema = z.object({
+    name: nameSchema,
+    email: emailSchema,
+    password: passwordStringSchema,
+  });
 
-  if (!name) {
-    return { success: false, error: "name is required" };
+  const parsed = baseSchema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
   }
 
-  if (name.length > 80) {
-    return { success: false, error: "name is too long" };
-  }
+  const password = passwordStrengthSchema({
+    email: parsed.data.email,
+    name: parsed.data.name,
+  }).safeParse(parsed.data.password);
 
-  const emailError = validateEmail(email);
-  if (emailError) {
-    return { success: false, error: emailError };
-  }
-
-  const passwordError = passwordStrengthError(password, { email, name });
-  if (passwordError) {
-    return { success: false, error: passwordError };
+  if (!password.success) {
+    return {
+      success: false,
+      error: password.error.issues[0]?.message ?? "Invalid input",
+    };
   }
 
   return {
     success: true,
     data: {
-      name,
-      email,
-      password,
+      ...parsed.data,
+      password: password.data,
     },
   };
 }
 
 export function validateLogin(body: unknown): ValidationResult<LoginInput> {
-  const data = asRecord(body);
-  const email = normalizeEmail(readString(data, "email"));
-  const password = readString(data, "password");
+  const schema = z.object({
+    email: emailSchema,
+    password: z
+      .string({ error: "password must be a string" })
+      .min(1, { error: "password is required" })
+      .max(1024, { error: "password is too long" }),
+  });
 
-  const emailError = validateEmail(email);
-  if (emailError) {
-    return { success: false, error: emailError };
-  }
-
-  if (!password) {
-    return { success: false, error: "password is required" };
-  }
-
-  if (password.length > 1024) {
-    return { success: false, error: "password is too long" };
-  }
-
-  return {
-    success: true,
-    data: {
-      email,
-      password,
-    },
-  };
+  const parsed = schema.safeParse(body);
+  return parsed.success
+    ? { success: true, data: parsed.data }
+    : {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid input",
+      };
 }
 
 export function validateChangePassword(
   body: unknown,
   context: { email: string; name: string },
 ): ValidationResult<ChangePasswordInput> {
-  const data = asRecord(body);
-  const currentPassword = readString(data, "currentPassword");
-  const newPassword = readString(data, "newPassword");
+  const baseSchema = z
+    .object({
+      currentPassword: currentPasswordSchema,
+      newPassword: passwordStrengthSchema(context),
+    })
+    .refine((input) => input.currentPassword !== input.newPassword, {
+      error: "new password must be different",
+    });
+  const parsed = baseSchema.safeParse(body);
 
-  if (!currentPassword) {
-    return { success: false, error: "current password is required" };
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
   }
 
-  const passwordError = passwordStrengthError(newPassword, context);
-  if (passwordError) {
-    return { success: false, error: passwordError };
-  }
-
-  if (currentPassword === newPassword) {
-    return { success: false, error: "new password must be different" };
-  }
-
-  return {
-    success: true,
-    data: {
-      currentPassword,
-      newPassword,
-    },
-  };
+  return { success: true, data: parsed.data };
 }
