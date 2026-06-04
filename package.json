@@ -12,7 +12,8 @@
     "dev:worker": "pnpm --filter @glide/worker dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint"
+    "check:layers": "node scripts/check-layer-boundaries.mjs",
+    "lint": "pnpm check:layers && pnpm -r lint"
   },
   "devDependencies": {
     "@glide/config": "workspace:*",

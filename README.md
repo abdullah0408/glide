@@ -59,6 +59,8 @@ docs/         Deeper architecture and security documentation
 
 Runtime database access currently uses handwritten SQL through `pg`. The Prisma schema is kept as a clear database model, but Prisma Client is not the runtime data layer.
 
+Layer boundaries are enforced with `pnpm check:layers`. See `docs/LAYER_BOUNDARIES.md` for the allowed dependencies between the web, API, worker, connector, shared, and marketplace layers.
+
 ## Prerequisites
 
 For local development:
