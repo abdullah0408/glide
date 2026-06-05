@@ -29,6 +29,13 @@ projectRoutes.patch(
   requirePermission("projects:edit"),
   projectController.update,
 );
+projectRoutes.post(
+  "/:id/domains",
+  requirePermission("projects:edit"),
+  requirePermission("domains:create"),
+  requirePermission("domains:edit"),
+  projectController.addDomain,
+);
 projectRoutes.delete(
   "/:id",
   requirePermission("projects:delete"),

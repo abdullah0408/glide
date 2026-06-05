@@ -191,11 +191,11 @@ export function DomainsPage() {
 
   async function createDomain(
     domain: string,
-    projectId: string | null,
+    _projectId: string | null,
   ): Promise<Domain> {
     const created = await apiFetch<Domain>("/domains", {
       method: "POST",
-      body: JSON.stringify({ domain, projectId }),
+      body: JSON.stringify({ domain }),
     });
 
     setSelectedDomainId(created.id);

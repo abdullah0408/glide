@@ -34,7 +34,6 @@ export type DomainResponse = {
 
 export type CreateDomainInput = {
   domain: string;
-  projectId: string | null;
 };
 
 export type UpdateDomainInput = {

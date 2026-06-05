@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RequestHandler } from "express";
 import { env } from "../../config/env.js";
 import { sendSuccess } from "../../utils/api-response.js";
+import { validateCreateDomain } from "../domain/domain.validation.js";
 import {
   ProjectDetectionError,
   projectDetectionService,
@@ -16,6 +17,7 @@ import {
 } from "./project.validation.js";
 
 type ProjectController = {
+  addDomain: RequestHandler;
   create: RequestHandler;
   detectFramework: RequestHandler;
   getAll: RequestHandler;
@@ -160,6 +162,52 @@ export const projectController: ProjectController = {
       }
 
       sendSuccess(response, project, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  addDomain: async (request, response, next) => {
+    try {
+      const actor = request.auth?.user;
+      const { id } = request.params;
+
+      if (!actor) {
+        response.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const validation = validateCreateDomain(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.addDomainToProject(
+        id,
+        validation.data,
+        actor,
+      );
+
+      if (!result.ok) {
+        response
+          .status(result.reason === "project_not_found" ? 404 : 409)
+          .json({
+            error:
+              result.reason === "project_not_found"
+                ? "Project not found"
+                : "Domain is already assigned to another project",
+          });
+        return;
+      }
+
+      sendSuccess(response, result.domain, result.created ? 201 : 200);
     } catch (error) {
       next(error);
     }

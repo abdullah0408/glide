@@ -68,20 +68,12 @@ export const domainService = {
       return { ok: false, reason: "domain_exists" };
     }
 
-    if (input.projectId) {
-      const project = await projectRepository.findProjectById(input.projectId);
-
-      if (!project) {
-        return { ok: false, reason: "project_not_found" };
-      }
-    }
-
     let createdDomain: DomainRecord;
 
     try {
       createdDomain = await domainRepository.create(
         input.domain,
-        input.projectId,
+        null,
       );
     } catch (error) {
       if (isUniqueViolation(error)) {

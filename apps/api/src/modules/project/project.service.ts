@@ -8,7 +8,13 @@ import { promisify } from "node:util";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { caddyService } from "../domain/caddy.service.js";
+import { domainProvisioningWorker } from "../domain/domain-provisioning.worker.js";
 import { domainRepository } from "../domain/domain.repository.js";
+import type {
+  CreateDomainInput,
+  DomainRecord,
+  DomainResponse,
+} from "../domain/domain.types.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
 import { serverNodeService } from "../server-node/server-node.service.js";
 import type { ServerNodeRecord } from "../server-node/server-node.types.js";
@@ -312,6 +318,22 @@ function toProjectResponse(
   };
 }
 
+function toDomainResponse(domain: DomainRecord): DomainResponse {
+  return {
+    id: domain.id,
+    domain: domain.domain,
+    projectId: domain.projectId,
+    projectName: domain.projectName,
+    status: domain.status,
+    sslStatus: domain.sslStatus,
+    dnsResolved: domain.dnsResolved,
+    httpsReachable: domain.httpsReachable,
+    lastError: domain.lastError,
+    createdAt: domain.createdAt.toISOString(),
+    updatedAt: domain.updatedAt.toISOString(),
+  };
+}
+
 type UpdateProjectResult =
   | {
       ok: true;
@@ -320,6 +342,17 @@ type UpdateProjectResult =
   | {
       ok: false;
       reason: "project_not_found" | "domain_exists";
+    };
+
+type AddProjectDomainResult =
+  | {
+      ok: true;
+      domain: DomainResponse;
+      created: boolean;
+    }
+  | {
+      ok: false;
+      reason: "project_not_found" | "domain_exists" | "domain_assigned";
     };
 
 type CancelDeploymentResult =
@@ -415,6 +448,71 @@ export const projectService = {
     });
 
     return toProjectResponse(project, deployment);
+  },
+
+  async addDomainToProject(
+    projectId: string,
+    input: CreateDomainInput,
+    actor: User,
+  ): Promise<AddProjectDomainResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    const [existingProject, existingDomain] = await Promise.all([
+      projectRepository.findProjectByDomain(input.domain),
+      domainRepository.findByDomain(input.domain),
+    ]);
+
+    if (existingProject && existingProject.id !== project.id) {
+      return { ok: false, reason: "domain_exists" };
+    }
+
+    if (existingDomain) {
+      if (existingDomain.projectId && existingDomain.projectId !== project.id) {
+        return { ok: false, reason: "domain_assigned" };
+      }
+
+      if (existingDomain.projectId === project.id) {
+        return {
+          ok: true,
+          domain: toDomainResponse(existingDomain),
+          created: false,
+        };
+      }
+
+      const assigned = await domainRepository.assignProject(
+        existingDomain.id,
+        project.id,
+      );
+
+      if (!assigned) {
+        return { ok: false, reason: "domain_exists" };
+      }
+
+      return {
+        ok: true,
+        domain: toDomainResponse(assigned),
+        created: false,
+      };
+    }
+
+    const created = await domainRepository.create(input.domain, project.id);
+    domainProvisioningWorker.start(created, actor);
+
+    void emailDispatcher.dispatch({
+      type: "domain.created",
+      domain: created,
+      actor,
+    });
+
+    return {
+      ok: true,
+      domain: toDomainResponse(created),
+      created: true,
+    };
   },
 
   toProjectResponse,

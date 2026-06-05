@@ -15,7 +15,7 @@ type ValidationResult<T> =
 const DOMAIN_PATTERN =
   /^(?=.{1,253}$)(?!-)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-const projectIdSchema = z
+export const projectIdSchema = z
   .union([z.string({ error: "projectId must be a string" }), z.null()])
   .optional()
   .transform((value) => {
@@ -81,7 +81,6 @@ export function validateCreateDomain(
 ): ValidationResult<CreateDomainInput> {
   const schema = z.object({
     domain: domainSchema,
-    projectId: projectIdSchema,
   });
 
   const parsed = schema.safeParse(body);
