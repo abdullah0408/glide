@@ -15,9 +15,12 @@ type ValidationResult<T> =
       error: string;
     };
 
-const capabilitySchema = z.enum(["build", "deploy", "caddy"], {
+const capabilitySchema = z.enum(
+  ["build", "deploy", "swarm", "caddy", "registry", "backup"],
+  {
   error: "capabilities contains an unsupported value",
-});
+  },
+);
 
 const capabilitiesSchema = z
   .array(capabilitySchema, { error: "capabilities must be an array" })
@@ -27,7 +30,8 @@ const defaultCapabilitiesSchema = capabilitiesSchema
   .optional()
   .transform(
     (capabilities) =>
-      capabilities ?? (["build", "deploy", "caddy"] as ServerNodeCapability[]),
+      capabilities ??
+      (["build", "deploy", "swarm", "caddy", "registry"] as ServerNodeCapability[]),
   );
 
 const requiredStringSchema = (field: string) =>

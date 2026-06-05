@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ServerNodeCapability } from "@glide/shared";
 import { query } from "../../database/query.js";
 import type {
   CreateServerNodeInput,
@@ -230,7 +231,7 @@ export const serverNodeRepository = {
     id: string;
     status?: "online" | "offline" | "unknown";
     version?: string | null;
-    capabilities?: Array<"build" | "deploy" | "caddy">;
+    capabilities?: ServerNodeCapability[];
   }): Promise<ServerNodeRecord | null> {
     const rows = await query<RawServerNodeRow>(
       `

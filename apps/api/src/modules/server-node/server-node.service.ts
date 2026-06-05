@@ -126,7 +126,14 @@ function validateWorkerUrl(
 function normalizeCapabilities(
   value: ServerNodeCapability[],
 ): ServerNodeCapability[] {
-  const allowed = new Set<ServerNodeCapability>(["build", "deploy", "caddy"]);
+  const allowed = new Set<ServerNodeCapability>([
+    "build",
+    "deploy",
+    "swarm",
+    "caddy",
+    "registry",
+    "backup",
+  ]);
   const next = [...new Set(value.filter((entry) => allowed.has(entry)))];
 
   return next.length > 0 ? next : ["build", "deploy"];
@@ -174,7 +181,7 @@ export const serverNodeService = {
       workerUrl: env.workerUrl,
       routingHost: env.caddyUpstreamHost,
       status: "unknown",
-      capabilities: ["build", "deploy", "caddy"],
+      capabilities: ["build", "deploy", "swarm", "caddy", "registry"],
       workerSigningSecret: env.workerSigningSecret,
       workerApiToken: env.workerApiToken,
       allowInsecureWorkerHttp: true,

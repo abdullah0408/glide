@@ -91,7 +91,13 @@ export type Project = {
 
 export type ServerNodeStatus = "online" | "offline" | "unknown";
 
-export type ServerNodeCapability = "build" | "deploy" | "caddy";
+export type ServerNodeCapability =
+  | "build"
+  | "deploy"
+  | "swarm"
+  | "caddy"
+  | "registry"
+  | "backup";
 
 export type ServerNode = {
   id: string;

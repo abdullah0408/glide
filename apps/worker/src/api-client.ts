@@ -159,7 +159,7 @@ export const apiClient = {
       },
       body: JSON.stringify({
         version: env.workerVersion,
-        capabilities: ["build", "deploy", "caddy"],
+        capabilities: ["build", "deploy", "swarm", "caddy", "registry"],
       }),
     });
   },

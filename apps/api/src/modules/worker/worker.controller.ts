@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import type { ServerNodeCapability } from "@glide/shared";
 import { sendSuccess } from "../../utils/api-response.js";
 import {
   isDeploymentStatus,
@@ -144,14 +145,21 @@ export const workerController: WorkerController = {
       };
       const capabilities = Array.isArray(body.capabilities)
         ? body.capabilities.filter(
-            (entry): entry is "build" | "deploy" | "caddy" =>
-              ["build", "deploy", "caddy"].includes(String(entry)),
+            (entry): entry is ServerNodeCapability =>
+              [
+                "build",
+                "deploy",
+                "swarm",
+                "caddy",
+                "registry",
+                "backup",
+              ].includes(String(entry)),
           )
         : undefined;
       const heartbeatInput: {
         workerId: string;
         version: string | null;
-        capabilities?: Array<"build" | "deploy" | "caddy">;
+        capabilities?: ServerNodeCapability[];
       } = {
         workerId,
         version:
