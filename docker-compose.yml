@@ -97,16 +97,23 @@ services:
       GLIDE_WORKER_VERSION: ${GLIDE_WORKER_VERSION:-local}
       DEPLOYMENT_NODE_IMAGE: ${DEPLOYMENT_NODE_IMAGE:-node:22-alpine}
       DEPLOYMENT_HOST_PORT_START: ${DEPLOYMENT_HOST_PORT_START:-3001}
+      CADDY_SITES_DIR: /etc/caddy/sites
+      CADDY_ACCESS_LOGS_DIR: /etc/caddy/sites/access-logs
+      CADDY_CONTAINER_NAME: glide-caddy
+      CADDY_CONFIG_PATH: /etc/caddy/Caddyfile
     volumes:
       - ./storage/repos:/app/storage/repos
       - ./storage/builds:/app/storage/builds
       - ./storage/logs:/app/storage/logs
       - ./storage/certs:/app/storage/certs
       - ./storage/volumes:/app/storage/volumes
+      - ./infra/gateway/generated:/etc/caddy/sites
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
+      caddy:
+        condition: service_started
 
   web:
     build:

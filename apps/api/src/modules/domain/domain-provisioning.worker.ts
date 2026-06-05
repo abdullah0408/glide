@@ -1,5 +1,3 @@
-// TODO: MOVE TO WORKER
-
 import { logger } from "../../config/logger.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
 import type { User } from "../user/user.types.js";

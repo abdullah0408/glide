@@ -5,6 +5,10 @@ import type { ServerNodeRecord } from "../server-node/server-node.types.js";
 
 const runJobPath = "/jobs/run";
 const cleanupPath = "/jobs/cleanup";
+const caddyDomainPath = "/caddy/domain";
+const caddyReverseProxyPath = "/caddy/reverse-proxy";
+const caddyDashboardDomainPath = "/caddy/dashboard-domain";
+const caddyRemoveDomainPath = "/caddy/remove-domain";
 
 function createSignature(input: {
   secret: string;
@@ -98,6 +102,59 @@ export const workerClient = {
       node,
       path: cleanupPath,
       body: { projectId },
+    });
+  },
+
+  async sendApplyCaddyDomainRequest(
+    domain: string,
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: caddyDomainPath,
+      body: { domain },
+    });
+  },
+
+  async sendApplyCaddyReverseProxyRequest(
+    input: {
+      domain: string;
+      upstream: string;
+      projectId?: string;
+    },
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: caddyReverseProxyPath,
+      body: input,
+    });
+  },
+
+  async sendApplyCaddyDashboardDomainRequest(
+    input: {
+      domain: string;
+      wildcardDomains: string[];
+      apiUpstream: string;
+      dashboardUpstream: string;
+    },
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: caddyDashboardDomainPath,
+      body: input,
+    });
+  },
+
+  async sendRemoveCaddyDomainRequest(
+    domain: string,
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: caddyRemoveDomainPath,
+      body: { domain },
     });
   },
 };

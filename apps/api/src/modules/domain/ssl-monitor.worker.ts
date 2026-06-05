@@ -1,5 +1,3 @@
-// TODO: MOVE TO WORKER
-
 import https from "node:https";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";

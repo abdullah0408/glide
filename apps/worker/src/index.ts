@@ -8,10 +8,11 @@ import { logger } from "./logger.js";
 import { acceptNonce, verifySignature } from "./security.js";
 import { isJobRunning, runVerifiedJob } from "./job-runner.js";
 import { apiClient } from "./api-client.js";
+import { caddyService } from "./caddy.service.js";
 import { dockerDeploymentService } from "./docker-deployment.service.js";
 
 const app = express();
-const parseRawJson = express.raw({ type: "application/json", limit: "4kb" });
+const parseRawJson = express.raw({ type: "application/json", limit: "32kb" });
 
 app.disable("x-powered-by");
 
@@ -138,8 +139,155 @@ const cleanupJob: RequestHandler = (request, response) => {
   });
 };
 
+const applyCaddyDomain: RequestHandler = async (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { domain } = body as { domain?: unknown };
+
+  if (typeof domain !== "string" || !domain) {
+    response.status(400).json({ error: "domain is required" });
+    return;
+  }
+
+  try {
+    await caddyService.applyDomain(domain);
+    response.json({ success: true });
+  } catch (error) {
+    logger.error("caddy domain apply failed", { domain, error });
+    response.status(500).json({ error: "Failed to apply Caddy domain" });
+  }
+};
+
+const applyCaddyReverseProxy: RequestHandler = async (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { domain, upstream, projectId } = body as {
+    domain?: unknown;
+    upstream?: unknown;
+    projectId?: unknown;
+  };
+
+  if (typeof domain !== "string" || !domain) {
+    response.status(400).json({ error: "domain is required" });
+    return;
+  }
+
+  if (typeof upstream !== "string" || !upstream) {
+    response.status(400).json({ error: "upstream is required" });
+    return;
+  }
+
+  if (projectId !== undefined && typeof projectId !== "string") {
+    response.status(400).json({ error: "projectId must be a string" });
+    return;
+  }
+
+  try {
+    await caddyService.applyReverseProxy(domain, upstream, projectId);
+    response.json({ success: true });
+  } catch (error) {
+    logger.error("caddy reverse proxy apply failed", {
+      domain,
+      upstream,
+      projectId,
+      error,
+    });
+    response.status(500).json({ error: "Failed to apply Caddy reverse proxy" });
+  }
+};
+
+const applyCaddyDashboardDomain: RequestHandler = async (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { domain, wildcardDomains, apiUpstream, dashboardUpstream } = body as {
+    domain?: unknown;
+    wildcardDomains?: unknown;
+    apiUpstream?: unknown;
+    dashboardUpstream?: unknown;
+  };
+
+  if (typeof domain !== "string" || !domain) {
+    response.status(400).json({ error: "domain is required" });
+    return;
+  }
+
+  if (
+    !Array.isArray(wildcardDomains) ||
+    !wildcardDomains.every((entry) => typeof entry === "string")
+  ) {
+    response.status(400).json({ error: "wildcardDomains must be a string array" });
+    return;
+  }
+
+  if (typeof apiUpstream !== "string" || !apiUpstream) {
+    response.status(400).json({ error: "apiUpstream is required" });
+    return;
+  }
+
+  if (typeof dashboardUpstream !== "string" || !dashboardUpstream) {
+    response.status(400).json({ error: "dashboardUpstream is required" });
+    return;
+  }
+
+  try {
+    await caddyService.applyDashboardDomain({
+      domain,
+      wildcardDomains,
+      apiUpstream,
+      dashboardUpstream,
+    });
+    response.json({ success: true });
+  } catch (error) {
+    logger.error("caddy dashboard domain apply failed", {
+      domain,
+      wildcardDomains,
+      error,
+    });
+    response.status(500).json({ error: "Failed to apply Caddy dashboard domain" });
+  }
+};
+
+const removeCaddyDomain: RequestHandler = async (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { domain } = body as { domain?: unknown };
+
+  if (typeof domain !== "string" || !domain) {
+    response.status(400).json({ error: "domain is required" });
+    return;
+  }
+
+  try {
+    const removed = await caddyService.removeDomain(domain);
+    response.json({ success: true, data: { removed } });
+  } catch (error) {
+    logger.error("caddy domain remove failed", { domain, error });
+    response.status(500).json({ error: "Failed to remove Caddy domain" });
+  }
+};
+
 app.post("/jobs/run", parseRawJson, runJob);
 app.post("/jobs/cleanup", parseRawJson, cleanupJob);
+app.post("/caddy/domain", parseRawJson, applyCaddyDomain);
+app.post("/caddy/reverse-proxy", parseRawJson, applyCaddyReverseProxy);
+app.post("/caddy/dashboard-domain", parseRawJson, applyCaddyDashboardDomain);
+app.post("/caddy/remove-domain", parseRawJson, removeCaddyDomain);
 
 app.listen(env.port, env.host, () => {
   logger.info("worker listening", {

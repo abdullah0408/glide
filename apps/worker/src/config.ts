@@ -38,4 +38,14 @@ export const env = {
   ),
   deploymentNodeImage: process.env.DEPLOYMENT_NODE_IMAGE ?? "node:22-alpine",
   deploymentHostPortStart: numberFromEnv("DEPLOYMENT_HOST_PORT_START", 3001),
+  caddySitesDir:
+    process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
+  caddyAccessLogsDir:
+    process.env.CADDY_ACCESS_LOGS_DIR ??
+    resolve(
+      process.env.CADDY_SITES_DIR ?? resolve(rootDir, "infra/gateway/generated"),
+      "access-logs",
+    ),
+  caddyContainerName: process.env.CADDY_CONTAINER_NAME ?? "glide-caddy",
+  caddyConfigPath: process.env.CADDY_CONFIG_PATH ?? "/etc/caddy/Caddyfile",
 };
