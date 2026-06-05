@@ -76,6 +76,22 @@ export type ProjectServiceRecord = {
   updatedAt: Date;
 };
 
+export type CreateProjectServiceInput = {
+  projectId: string;
+  name: string;
+  slug: string;
+  repositoryUrl: string;
+  gitRef: string;
+  rootDirectory: string;
+  buildStrategy: BuildStrategy;
+  dockerfilePath: string | null;
+  composeServiceName: string | null;
+  port: number | null;
+  healthCheckPath: string | null;
+  requiredForPromotion: boolean;
+  isPublic: boolean;
+};
+
 export type ReleaseGroupRecord = {
   id: string;
   projectId: string;

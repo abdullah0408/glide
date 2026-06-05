@@ -5,11 +5,14 @@ import {
   type QueryExecutor,
 } from "../../database/query.js";
 import { defaultEnvironmentDefaults } from "./project-architecture.js";
+import { defaultServiceInputForProject } from "./project-service-planner.js";
 import type {
   CreateProjectInput,
+  CreateProjectServiceInput,
   DeploymentPatch,
   DeploymentRecord,
   ProjectEnvironmentRecord,
+  ProjectServiceRecord,
   ProjectRecord,
   UpdateProjectInput,
 } from "./project.types.js";
@@ -149,6 +152,26 @@ const environmentReturning = `
     "updatedAt"
 `;
 
+const projectServiceReturning = `
+  RETURNING
+    id,
+    "projectId",
+    name,
+    slug,
+    "repositoryUrl",
+    "gitRef",
+    "rootDirectory",
+    "buildStrategy",
+    "dockerfilePath",
+    "composeServiceName",
+    port,
+    "healthCheckPath",
+    "requiredForPromotion",
+    "isPublic",
+    "createdAt",
+    "updatedAt"
+`;
+
 const deploymentReturning = `
   RETURNING
     id,
@@ -249,6 +272,10 @@ export const projectRepository = {
 
       const project = rows[0] as ProjectRecord;
       await this.createDefaultEnvironment(project.id, executor);
+      await this.createProjectService(
+        defaultServiceInputForProject(project.id, input),
+        executor,
+      );
       return project;
     });
   },
@@ -292,6 +319,58 @@ export const projectRepository = {
     );
 
     return rows[0] as ProjectEnvironmentRecord;
+  },
+
+  async createProjectService(
+    input: CreateProjectServiceInput,
+    executor: QueryExecutor = query,
+  ): Promise<ProjectServiceRecord> {
+    const id = createId("svc");
+    const rows = await executor<ProjectServiceRecord>(
+      `
+        INSERT INTO "ProjectService" (
+          id,
+          "projectId",
+          name,
+          slug,
+          "repositoryUrl",
+          "gitRef",
+          "rootDirectory",
+          "buildStrategy",
+          "dockerfilePath",
+          "composeServiceName",
+          port,
+          "healthCheckPath",
+          "requiredForPromotion",
+          "isPublic",
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+        ON CONFLICT ("projectId", slug) DO UPDATE
+        SET
+          "updatedAt" = "ProjectService"."updatedAt"
+        ${projectServiceReturning}
+      `,
+      [
+        id,
+        input.projectId,
+        input.name,
+        input.slug,
+        input.repositoryUrl,
+        input.gitRef,
+        input.rootDirectory,
+        input.buildStrategy,
+        input.dockerfilePath,
+        input.composeServiceName,
+        input.port,
+        input.healthCheckPath,
+        input.requiredForPromotion,
+        input.isPublic,
+      ],
+    );
+
+    return rows[0] as ProjectServiceRecord;
   },
 
   async findDefaultEnvironment(
