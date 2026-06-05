@@ -4,7 +4,6 @@ import { domainRepository } from "../domain/domain.repository.js";
 import { projectRepository } from "../project/project.repository.js";
 import { projectService } from "../project/project.service.js";
 import {
-  defaultDomainForProjectName,
   validateCreateComposeProject,
 } from "../project/project.validation.js";
 import type { User } from "../user/user.types.js";
@@ -63,9 +62,7 @@ export const marketplaceService = {
     const validation = validateCreateComposeProject(
       {
         name: input.name,
-        domain:
-          input.domain ??
-          defaultDomainForProjectName(input.name, env.deploymentBaseDomain),
+        domain: input.domain,
         environmentVariables: envCheck.merged,
         defaultDeployServerId: input.defaultDeployServerId ?? null,
       },
@@ -81,10 +78,12 @@ export const marketplaceService = {
       return { ok: false, reason: "validation", message: validation.error };
     }
 
-    const [existingProject, existingDomain] = await Promise.all([
-      projectRepository.findProjectByDomain(validation.data.domain),
-      domainRepository.findByDomain(validation.data.domain),
-    ]);
+    const [existingProject, existingDomain] = validation.data.domain
+      ? await Promise.all([
+          projectRepository.findProjectByDomain(validation.data.domain),
+          domainRepository.findByDomain(validation.data.domain),
+        ])
+      : [null, null];
 
     if (existingProject || existingDomain) {
       return {

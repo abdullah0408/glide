@@ -75,7 +75,7 @@ export type Project = {
   startCommand: string;
   environmentVariables: string;
   port: number;
-  domain: string;
+  domain: string | null;
   webhookSecret: string;
   composeFile: string;
   templateSlug: string | null;
@@ -83,7 +83,7 @@ export type Project = {
   defaultBuildServerName: string | null;
   defaultDeployServerId: string | null;
   defaultDeployServerName: string | null;
-  url: string;
+  url: string | null;
   latestDeployment: ProjectDeploymentSummary | null;
   createdAt: string;
   updatedAt: string;

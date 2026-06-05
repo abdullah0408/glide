@@ -224,9 +224,261 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    ALTER TABLE "Project"
+      ALTER COLUMN domain DROP NOT NULL;
+  `);
+
+  await query(`
     UPDATE "Project"
     SET "webhookSecret" = 'webhook_' || md5(random()::text || clock_timestamp()::text)
     WHERE "webhookSecret" = '';
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ProjectEnvironment" (
+      id text PRIMARY KEY,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      slug text NOT NULL,
+      "environmentVariables" text NOT NULL DEFAULT '',
+      "releaseRetentionCount" integer NOT NULL DEFAULT 3,
+      "imageRetentionCount" integer NOT NULL DEFAULT 5,
+      "logRetentionDays" integer NOT NULL DEFAULT 30,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      UNIQUE ("projectId", slug)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ProjectEnvironment_projectId_idx"
+    ON "ProjectEnvironment"("projectId");
+  `);
+
+  await query(`
+    INSERT INTO "ProjectEnvironment" (
+      id,
+      "projectId",
+      name,
+      slug,
+      "environmentVariables",
+      "releaseRetentionCount",
+      "imageRetentionCount",
+      "logRetentionDays",
+      "createdAt",
+      "updatedAt"
+    )
+    SELECT
+      'env_' || substr(md5(p.id || ':production'), 1, 16),
+      p.id,
+      'production',
+      'production',
+      COALESCE(p."environmentVariables", ''),
+      3,
+      5,
+      30,
+      NOW(),
+      NOW()
+    FROM "Project" p
+    ON CONFLICT ("projectId", slug) DO NOTHING;
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ProjectService" (
+      id text PRIMARY KEY,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      slug text NOT NULL,
+      "repositoryUrl" text NOT NULL DEFAULT '',
+      "gitRef" text NOT NULL DEFAULT '',
+      "rootDirectory" text NOT NULL DEFAULT '.',
+      "buildStrategy" text NOT NULL DEFAULT 'auto',
+      "dockerfilePath" text,
+      "composeServiceName" text,
+      port integer,
+      "healthCheckPath" text,
+      "requiredForPromotion" boolean NOT NULL DEFAULT true,
+      "isPublic" boolean NOT NULL DEFAULT true,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      UNIQUE ("projectId", slug)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ProjectService_projectId_idx"
+    ON "ProjectService"("projectId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ProjectPermission" (
+      id text PRIMARY KEY,
+      "userId" text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      permission text NOT NULL,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      UNIQUE ("userId", "projectId", permission)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ProjectPermission_projectId_idx"
+    ON "ProjectPermission"("projectId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ReleaseGroup" (
+      id text PRIMARY KEY,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      "environmentId" text NOT NULL REFERENCES "ProjectEnvironment"(id) ON DELETE CASCADE,
+      status text NOT NULL DEFAULT 'queued',
+      "triggeredByUserId" text REFERENCES "User"(id) ON DELETE SET NULL,
+      "commitSelection" text NOT NULL DEFAULT '{}',
+      "environmentSnapshot" text NOT NULL DEFAULT '',
+      "manualPromotionWarningAcceptedAt" timestamp(3),
+      "activatedAt" timestamp(3),
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ReleaseGroup_projectId_idx"
+    ON "ReleaseGroup"("projectId");
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ReleaseGroup_environmentId_idx"
+    ON "ReleaseGroup"("environmentId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "ServiceRelease" (
+      id text PRIMARY KEY,
+      "releaseGroupId" text NOT NULL REFERENCES "ReleaseGroup"(id) ON DELETE CASCADE,
+      "projectServiceId" text NOT NULL REFERENCES "ProjectService"(id) ON DELETE CASCADE,
+      status text NOT NULL DEFAULT 'queued',
+      "imageTag" text,
+      "commitSha" text,
+      "swarmServiceName" text,
+      "runtimeHost" text,
+      "runtimePort" integer,
+      "previewDomain" text,
+      logs text NOT NULL DEFAULT '',
+      error text,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "finishedAt" timestamp(3),
+      UNIQUE ("releaseGroupId", "projectServiceId")
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ServiceRelease_releaseGroupId_idx"
+    ON "ServiceRelease"("releaseGroupId");
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "ServiceRelease_projectServiceId_idx"
+    ON "ServiceRelease"("projectServiceId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "Route" (
+      id text PRIMARY KEY,
+      "projectId" text REFERENCES "Project"(id) ON DELETE CASCADE,
+      "environmentId" text REFERENCES "ProjectEnvironment"(id) ON DELETE CASCADE,
+      "projectServiceId" text REFERENCES "ProjectService"(id) ON DELETE SET NULL,
+      "serviceReleaseId" text REFERENCES "ServiceRelease"(id) ON DELETE SET NULL,
+      hostname text NOT NULL UNIQUE,
+      kind text NOT NULL,
+      "targetType" text NOT NULL DEFAULT 'service_release',
+      "targetHost" text,
+      "targetPort" integer,
+      "staticResponse" text,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "Route_projectId_idx"
+    ON "Route"("projectId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "MarketplaceResource" (
+      id text PRIMARY KEY,
+      "projectId" text NOT NULL REFERENCES "Project"(id) ON DELETE CASCADE,
+      "environmentId" text NOT NULL REFERENCES "ProjectEnvironment"(id) ON DELETE CASCADE,
+      kind text NOT NULL,
+      name text NOT NULL,
+      status text NOT NULL DEFAULT 'pending',
+      "internalHost" text,
+      "internalPort" integer,
+      config text NOT NULL DEFAULT '{}',
+      "backupEnabled" boolean NOT NULL DEFAULT false,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      UNIQUE ("environmentId", name)
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "MarketplaceResource_environmentId_idx"
+    ON "MarketplaceResource"("environmentId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "BackupTarget" (
+      id text PRIMARY KEY,
+      provider text NOT NULL,
+      name text NOT NULL,
+      config text NOT NULL DEFAULT '{}',
+      enabled boolean NOT NULL DEFAULT true,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "BackupPolicy" (
+      id text PRIMARY KEY,
+      "resourceId" text NOT NULL REFERENCES "MarketplaceResource"(id) ON DELETE CASCADE,
+      "targetId" text REFERENCES "BackupTarget"(id) ON DELETE SET NULL,
+      schedule text NOT NULL,
+      timezone text NOT NULL DEFAULT 'UTC',
+      "retentionCount" integer NOT NULL DEFAULT 7,
+      "retentionDays" integer NOT NULL DEFAULT 30,
+      enabled boolean NOT NULL DEFAULT true,
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
+      "updatedAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "BackupPolicy_resourceId_idx"
+    ON "BackupPolicy"("resourceId");
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS "BackupRun" (
+      id text PRIMARY KEY,
+      "policyId" text NOT NULL REFERENCES "BackupPolicy"(id) ON DELETE CASCADE,
+      status text NOT NULL DEFAULT 'queued',
+      "storagePath" text,
+      "sizeBytes" bigint,
+      checksum text,
+      error text,
+      "startedAt" timestamp(3),
+      "completedAt" timestamp(3),
+      "createdAt" timestamp(3) NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await query(`
+    CREATE INDEX IF NOT EXISTS "BackupRun_policyId_idx"
+    ON "BackupRun"("policyId");
   `);
 
   await query(`
@@ -276,6 +528,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       NOW(),
       NOW()
     FROM "Project" p
+    WHERE p.domain IS NOT NULL
     ON CONFLICT (domain) DO UPDATE
     SET
       "projectId" = EXCLUDED."projectId",

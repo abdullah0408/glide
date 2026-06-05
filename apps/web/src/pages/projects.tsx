@@ -176,7 +176,7 @@ export function ProjectsPage() {
     }
 
     return projects.filter((project) =>
-      [project.name, project.repositoryUrl, project.domain]
+      [project.name, project.repositoryUrl, project.domain ?? ""]
         .join(" ")
         .toLowerCase()
         .includes(query),
@@ -325,6 +325,10 @@ function ProjectCard({
   const url = projectUrl(project);
 
   async function copyUrl() {
+    if (!url) {
+      return;
+    }
+
     await navigator.clipboard.writeText(url);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
@@ -354,7 +358,7 @@ function ProjectCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-secondary/20 p-3 text-[11px]">
-        <Meta icon={Globe} label="Domain" value={project.domain} />
+        <Meta icon={Globe} label="Domain" value={project.domain ?? "No domain connected"} />
         <Meta icon={GitCommit} label="Commit" value={shortSha(project.latestDeployment?.commitSha ?? null)} />
         <Meta icon={GitBranch} label="Port" value={project.latestDeployment?.hostPort ? `:${project.latestDeployment.hostPort}` : `:${project.port}`} />
         <Meta label="Updated" value={formatRelativeTime(project.updatedAt)} />
@@ -362,18 +366,25 @@ function ProjectCard({
 
       <div className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2">
         <Globe size={13} className="shrink-0 text-muted-foreground" />
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="truncate font-mono text-[11px] text-foreground hover:underline"
-        >
-          {url}
-        </a>
+        {url ? (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="truncate font-mono text-[11px] text-foreground hover:underline"
+          >
+            {url}
+          </a>
+        ) : (
+          <span className="truncate font-mono text-[11px] text-muted-foreground">
+            No runtime URL
+          </span>
+        )}
         <button
           type="button"
           onClick={() => void copyUrl()}
-          className="ml-auto shrink-0 rounded-sm p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+          disabled={!url}
+          className="ml-auto shrink-0 rounded-sm p-1 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           aria-label="Copy project URL"
         >
           {copied ? <Sparkle size={12} weight="fill" /> : <Copy size={12} />}

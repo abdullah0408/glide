@@ -593,7 +593,7 @@ function buildCommandItems({
     id: `project:${project.id}`,
     icon: FolderSimple,
     label: project.name,
-    detail: project.repositoryUrl || project.domain,
+    detail: project.repositoryUrl || project.domain || "No domain connected",
     group: "Project",
     to: `/projects/${project.id}`,
     keywords: commandKeywords(

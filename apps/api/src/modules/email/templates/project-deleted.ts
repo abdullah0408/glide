@@ -6,7 +6,8 @@ export function renderProjectDeleted(
 ): RenderedEmail {
   const { project, actor } = event;
   const subject = `Project deleted: ${project.name}`;
-  const text = `${actor.name} (${actor.email}) deleted the project ${project.name} (${project.domain}).
+  const domain = project.domain ?? "No domain connected";
+  const text = `${actor.name} (${actor.email}) deleted the project ${project.name} (${domain}).
 
 All deployments and runtime containers have been removed.`;
 
@@ -14,7 +15,7 @@ All deployments and runtime containers have been removed.`;
     "Project deleted",
     `<p><strong>${escapeHtml(actor.name)}</strong> (${escapeHtml(actor.email)}) deleted the project <strong>${escapeHtml(project.name)}</strong>.</p>
     <table style="border-collapse: collapse; margin: 12px 0;">
-      <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Domain</td><td style="padding: 4px 0;">${escapeHtml(project.domain)}</td></tr>
+      <tr><td style="padding: 4px 12px 4px 0; color: #6b7280;">Domain</td><td style="padding: 4px 0;">${escapeHtml(domain)}</td></tr>
     </table>
     <p>All deployments and runtime containers have been removed.</p>`,
   );

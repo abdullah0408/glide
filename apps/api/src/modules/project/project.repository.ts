@@ -1,9 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { query } from "../../database/query.js";
+import {
+  query,
+  withTransaction,
+  type QueryExecutor,
+} from "../../database/query.js";
+import { defaultEnvironmentDefaults } from "./project-architecture.js";
 import type {
   CreateProjectInput,
   DeploymentPatch,
   DeploymentRecord,
+  ProjectEnvironmentRecord,
   ProjectRecord,
   UpdateProjectInput,
 } from "./project.types.js";
@@ -129,6 +135,20 @@ const projectReturning = `
     "updatedAt"
 `;
 
+const environmentReturning = `
+  RETURNING
+    id,
+    "projectId",
+    name,
+    slug,
+    "environmentVariables",
+    "releaseRetentionCount",
+    "imageRetentionCount",
+    "logRetentionDays",
+    "createdAt",
+    "updatedAt"
+`;
+
 const deploymentReturning = `
   RETURNING
     id,
@@ -181,52 +201,123 @@ export const projectRepository = {
             templateSlug: input.templateSlug,
           };
 
-    const rows = await query<ProjectRecord>(
-      `
-        INSERT INTO "Project" (
+    return withTransaction(async (executor) => {
+      const rows = await executor<ProjectRecord>(
+        `
+          INSERT INTO "Project" (
+            id,
+            name,
+            kind,
+            "repositoryUrl",
+            branch,
+            "rootDirectory",
+            "buildCommand",
+            "startCommand",
+            "environmentVariables",
+            port,
+            domain,
+            "webhookSecret",
+            "composeFile",
+            "templateSlug",
+            "defaultBuildServerId",
+            "defaultDeployServerId",
+            "createdAt",
+            "updatedAt"
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW())
+          ${projectReturning}
+        `,
+        [
           id,
+          input.name,
+          input.kind,
+          baseValues.repositoryUrl,
+          baseValues.branch,
+          baseValues.rootDirectory,
+          baseValues.buildCommand,
+          baseValues.startCommand,
+          input.environmentVariables,
+          input.port,
+          input.domain,
+          createId("webhook"),
+          baseValues.composeFile,
+          baseValues.templateSlug,
+          input.defaultBuildServerId,
+          input.defaultDeployServerId,
+        ],
+      );
+
+      const project = rows[0] as ProjectRecord;
+      await this.createDefaultEnvironment(project.id, executor);
+      return project;
+    });
+  },
+
+  async createDefaultEnvironment(
+    projectId: string,
+    executor: QueryExecutor = query,
+  ): Promise<ProjectEnvironmentRecord> {
+    const id = createId("env");
+    const defaults = defaultEnvironmentDefaults();
+    const rows = await executor<ProjectEnvironmentRecord>(
+      `
+        INSERT INTO "ProjectEnvironment" (
+          id,
+          "projectId",
           name,
-          kind,
-          "repositoryUrl",
-          branch,
-          "rootDirectory",
-          "buildCommand",
-          "startCommand",
+          slug,
           "environmentVariables",
-          port,
-          domain,
-          "webhookSecret",
-          "composeFile",
-          "templateSlug",
-          "defaultBuildServerId",
-          "defaultDeployServerId",
+          "releaseRetentionCount",
+          "imageRetentionCount",
+          "logRetentionDays",
           "createdAt",
           "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW())
-        ${projectReturning}
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+        ON CONFLICT ("projectId", slug) DO UPDATE
+        SET
+          "updatedAt" = "ProjectEnvironment"."updatedAt"
+        ${environmentReturning}
       `,
       [
         id,
-        input.name,
-        input.kind,
-        baseValues.repositoryUrl,
-        baseValues.branch,
-        baseValues.rootDirectory,
-        baseValues.buildCommand,
-        baseValues.startCommand,
-        input.environmentVariables,
-        input.port,
-        input.domain,
-        createId("webhook"),
-        baseValues.composeFile,
-        baseValues.templateSlug,
-        input.defaultBuildServerId,
-        input.defaultDeployServerId,
+        projectId,
+        defaults.name,
+        defaults.slug,
+        defaults.environmentVariables,
+        defaults.releaseRetentionCount,
+        defaults.imageRetentionCount,
+        defaults.logRetentionDays,
       ],
     );
 
-    return rows[0] as ProjectRecord;
+    return rows[0] as ProjectEnvironmentRecord;
+  },
+
+  async findDefaultEnvironment(
+    projectId: string,
+  ): Promise<ProjectEnvironmentRecord | null> {
+    const rows = await query<ProjectEnvironmentRecord>(
+      `
+        SELECT
+          id,
+          "projectId",
+          name,
+          slug,
+          "environmentVariables",
+          "releaseRetentionCount",
+          "imageRetentionCount",
+          "logRetentionDays",
+          "createdAt",
+          "updatedAt"
+        FROM "ProjectEnvironment"
+        WHERE "projectId" = $1
+          AND slug = $2
+      `,
+      [projectId, defaultEnvironmentDefaults().slug],
+    );
+
+    return rows[0] ?? null;
   },
 
   async findProjectById(id: string): Promise<ProjectRecord | null> {

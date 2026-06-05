@@ -11,8 +11,8 @@ export const POLL_INTERVAL_MS = 5000;
 
 export type DeploymentWithProject = Deployment & {
   projectName: string;
-  projectDomain: string;
-  projectUrl: string;
+  projectDomain: string | null;
+  projectUrl: string | null;
 };
 
 export function errorMessage(error: unknown, fallback: string): string {
@@ -62,7 +62,7 @@ export function runtimeUrl(hostPort: number | null): string | null {
   return `http://${window.location.hostname}:${hostPort}`;
 }
 
-export function projectUrl(project: Project): string {
+export function projectUrl(project: Project): string | null {
   return runtimeUrl(project.latestDeployment?.hostPort ?? null) ?? project.url;
 }
 

@@ -238,7 +238,7 @@ export function validateCreateProject(
       startCommand: input.startCommand,
       environmentVariables: input.environmentVariables,
       port: input.port,
-      domain: input.domain ?? defaultProjectDomain(input.name, baseDomain),
+      domain: input.domain ?? null,
       defaultBuildServerId: input.defaultBuildServerId,
       defaultDeployServerId: input.defaultDeployServerId,
     }));
@@ -274,7 +274,7 @@ export function validateCreateComposeProject(
     .transform((input): CreateComposeProjectInput => ({
       kind: "compose",
       name: input.name,
-      domain: input.domain ?? defaultProjectDomain(input.name, options.baseDomain),
+      domain: input.domain ?? null,
       environmentVariables: input.environmentVariables,
       composeFile: options.composeFile,
       templateSlug: options.templateSlug,

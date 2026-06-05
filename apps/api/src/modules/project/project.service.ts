@@ -31,7 +31,11 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-function caddyUrl(domain: string): string {
+function caddyUrl(domain: string | null): string | null {
+  if (!domain) {
+    return null;
+  }
+
   const port =
     env.deploymentPublicPort === 80 ? "" : `:${env.deploymentPublicPort}`;
   return `http://${domain}${port}`;
@@ -441,10 +445,12 @@ export const projectService = {
     input: CreateProjectInput,
     actor: User,
   ): Promise<Project | null> {
-    const [existing, existingDomain] = await Promise.all([
-      projectRepository.findProjectByDomain(input.domain),
-      domainRepository.findByDomain(input.domain),
-    ]);
+    const [existing, existingDomain] = input.domain
+      ? await Promise.all([
+          projectRepository.findProjectByDomain(input.domain),
+          domainRepository.findByDomain(input.domain),
+        ])
+      : [null, null];
 
     if (existing || existingDomain?.projectId) {
       return null;
@@ -460,14 +466,16 @@ export const projectService = {
     ]);
 
     const project = await projectRepository.createProject(input);
-    const projectDomain = await ensureProjectDomainRecord(
-      project,
-      project.domain,
-      actor,
-    );
+    if (project.domain) {
+      const projectDomain = await ensureProjectDomainRecord(
+        project,
+        project.domain,
+        actor,
+      );
 
-    if (!projectDomain) {
-      return null;
+      if (!projectDomain) {
+        return null;
+      }
     }
 
     const placement = await resolveDeploymentPlacement(project);
@@ -726,13 +734,15 @@ export const projectService = {
     await projectRepository.stopDeploymentsByProject(project.id);
     await cleanupProjectRuntimeResources(project.id);
 
-    await caddyService.removeDomain(project.domain).catch((error) => {
-      logger.warn("failed to remove project caddy domain config", {
-        projectId: project.id,
-        domain: project.domain,
-        error,
+    if (project.domain) {
+      await caddyService.removeDomain(project.domain).catch((error) => {
+        logger.warn("failed to remove project caddy domain config", {
+          projectId: project.id,
+          domain: project.domain,
+          error,
+        });
       });
-    });
+    }
 
     const deleted = await projectRepository.deleteProject(project.id);
 

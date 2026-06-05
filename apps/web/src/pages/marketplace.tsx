@@ -241,7 +241,7 @@ function InstalledApps({
                   {project.templateSlug ?? "template"} / {formatRelativeTime(project.updatedAt)}
                 </span>
                 <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
-                  {projectUrl(project)}
+                  {projectUrl(project) ?? "No runtime URL"}
                 </span>
               </span>
             </Link>

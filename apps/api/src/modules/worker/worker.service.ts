@@ -329,7 +329,7 @@ export const workerService = {
         deployment.projectId,
       );
 
-      if (project) {
+      if (project?.domain) {
         const upstream = `${normalizedPatch.runtimeHost}:${patch.hostPort}`;
 
         void caddyService

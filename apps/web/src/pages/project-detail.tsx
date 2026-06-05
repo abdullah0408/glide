@@ -514,7 +514,7 @@ function ProjectControlCenter({
 }: {
   canDeploy: boolean;
   currentDeployment: Deployment | null;
-  endpoint: string;
+  endpoint: string | null;
   isDeploying: boolean;
   manualBuildServerId: string;
   manualDeployServerId: string;
@@ -544,15 +544,21 @@ function ProjectControlCenter({
                     : "no deployment"}
                 </span>
               </div>
-              <a
-                href={endpoint}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 flex min-w-0 items-center gap-2 font-mono text-lg font-semibold text-foreground hover:underline"
-              >
-                <span className="truncate">{endpoint}</span>
-                <ArrowUpRight size={14} className="shrink-0" />
-              </a>
+              {endpoint ? (
+                <a
+                  href={endpoint}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 flex min-w-0 items-center gap-2 font-mono text-lg font-semibold text-foreground hover:underline"
+                >
+                  <span className="truncate">{endpoint}</span>
+                  <ArrowUpRight size={14} className="shrink-0" />
+                </a>
+              ) : (
+                <p className="mt-3 font-mono text-lg font-semibold text-muted-foreground">
+                  No runtime URL
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {canDeploy ? (
@@ -657,8 +663,8 @@ function ProjectControlCenter({
           />
           <ControlValue
             label="Domain"
-            value={project.domain}
-            copyValue={endpoint}
+            value={project.domain ?? "No domain connected"}
+            copyValue={endpoint ?? undefined}
           />
         </div>
       </div>
@@ -682,13 +688,17 @@ function ControlValue({
   label,
   value,
 }: {
-  copyValue: string;
+  copyValue?: string;
   label: string;
   value: string;
 }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
+    if (!copyValue) {
+      return;
+    }
+
     await navigator.clipboard.writeText(copyValue);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
@@ -701,7 +711,8 @@ function ControlValue({
         <button
           type="button"
           onClick={() => void copy()}
-          className="ml-auto rounded-sm p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          disabled={!copyValue}
+          className="ml-auto rounded-sm p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           aria-label={`Copy ${label}`}
         >
           <Copy size={12} weight={copied ? "fill" : "regular"} />
@@ -931,7 +942,7 @@ function ProjectSettings({ project }: { project: Project }) {
         <Field label="Build command" value={project.buildCommand} />
         <Field label="Start command" value={project.startCommand} />
         <Field label="Container port" value={String(project.port)} />
-        <Field label="Domain" value={project.domain} />
+        <Field label="Domain" value={project.domain ?? "No domain connected"} />
         <Field
           label="Default build server"
           value={project.defaultBuildServerName ?? "Workspace default"}
@@ -1281,7 +1292,7 @@ function StatusPanel({
   project,
   status,
 }: {
-  endpoint: string;
+  endpoint: string | null;
   project: Project;
   status: DeploymentStatus;
 }) {
@@ -1295,7 +1306,7 @@ function StatusPanel({
       </div>
 
       <div className="mt-4 flex flex-col gap-3">
-        <EndpointRow label="Primary URL" url={endpoint} />
+        {endpoint ? <EndpointRow label="Primary URL" url={endpoint} /> : null}
         <Field label="Project created" value={formatDateTime(project.createdAt)} />
         <Field label="Last updated" value={formatDateTime(project.updatedAt)} />
       </div>
@@ -1322,7 +1333,7 @@ function RuntimePanel({
       </div>
       <div className="mt-4 flex flex-col gap-3">
         {directUrl ? <EndpointRow label="Direct runtime" url={directUrl} /> : null}
-        <EndpointRow label="Project domain" url={project.url} />
+        {project.url ? <EndpointRow label="Project domain" url={project.url} /> : null}
         <Field
           label="Container"
           value={deployment?.containerName ?? "Not running yet"}
@@ -1398,7 +1409,7 @@ function EditProjectDialog({
     startCommand: project.startCommand,
     environmentVariables: project.environmentVariables,
     port: String(project.port),
-    domain: project.domain,
+    domain: project.domain ?? "",
     defaultBuildServerId: project.defaultBuildServerId ?? "",
     defaultDeployServerId: project.defaultDeployServerId ?? "",
   }));
