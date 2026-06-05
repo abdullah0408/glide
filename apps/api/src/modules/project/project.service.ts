@@ -334,6 +334,37 @@ function toDomainResponse(domain: DomainRecord): DomainResponse {
   };
 }
 
+async function ensureProjectDomainRecord(
+  project: ProjectRecord,
+  domain: string,
+  actor: User,
+): Promise<DomainRecord | null> {
+  const existingDomain = await domainRepository.findByDomain(domain);
+
+  if (existingDomain) {
+    if (existingDomain.projectId && existingDomain.projectId !== project.id) {
+      return null;
+    }
+
+    if (existingDomain.projectId === project.id) {
+      return existingDomain;
+    }
+
+    return domainRepository.assignProject(existingDomain.id, project.id);
+  }
+
+  const createdDomain = await domainRepository.create(domain, project.id);
+  domainProvisioningWorker.start(createdDomain, actor);
+
+  void emailDispatcher.dispatch({
+    type: "domain.created",
+    domain: createdDomain,
+    actor,
+  });
+
+  return createdDomain;
+}
+
 type UpdateProjectResult =
   | {
       ok: true;
@@ -415,7 +446,7 @@ export const projectService = {
       domainRepository.findByDomain(input.domain),
     ]);
 
-    if (existing || existingDomain) {
+    if (existing || existingDomain?.projectId) {
       return null;
     }
 
@@ -429,6 +460,16 @@ export const projectService = {
     ]);
 
     const project = await projectRepository.createProject(input);
+    const projectDomain = await ensureProjectDomainRecord(
+      project,
+      project.domain,
+      actor,
+    );
+
+    if (!projectDomain) {
+      return null;
+    }
+
     const placement = await resolveDeploymentPlacement(project);
     const deployment = await projectRepository.createDeployment(
       project.id,
@@ -461,57 +502,17 @@ export const projectService = {
       return { ok: false, reason: "project_not_found" };
     }
 
-    const [existingProject, existingDomain] = await Promise.all([
-      projectRepository.findProjectByDomain(input.domain),
-      domainRepository.findByDomain(input.domain),
-    ]);
+    const existingDomain = await domainRepository.findByDomain(input.domain);
+    const domain = await ensureProjectDomainRecord(project, input.domain, actor);
 
-    if (existingProject && existingProject.id !== project.id) {
-      return { ok: false, reason: "domain_exists" };
+    if (!domain) {
+      return { ok: false, reason: "domain_assigned" };
     }
-
-    if (existingDomain) {
-      if (existingDomain.projectId && existingDomain.projectId !== project.id) {
-        return { ok: false, reason: "domain_assigned" };
-      }
-
-      if (existingDomain.projectId === project.id) {
-        return {
-          ok: true,
-          domain: toDomainResponse(existingDomain),
-          created: false,
-        };
-      }
-
-      const assigned = await domainRepository.assignProject(
-        existingDomain.id,
-        project.id,
-      );
-
-      if (!assigned) {
-        return { ok: false, reason: "domain_exists" };
-      }
-
-      return {
-        ok: true,
-        domain: toDomainResponse(assigned),
-        created: false,
-      };
-    }
-
-    const created = await domainRepository.create(input.domain, project.id);
-    domainProvisioningWorker.start(created, actor);
-
-    void emailDispatcher.dispatch({
-      type: "domain.created",
-      domain: created,
-      actor,
-    });
 
     return {
       ok: true,
-      domain: toDomainResponse(created),
-      created: true,
+      domain: toDomainResponse(domain),
+      created: !existingDomain,
     };
   },
 
@@ -767,7 +768,7 @@ export const projectService = {
 
       if (
         (existingProject && existingProject.id !== project.id) ||
-        existingDomain
+        (existingDomain?.projectId && existingDomain.projectId !== project.id)
       ) {
         return { ok: false, reason: "domain_exists" };
       }
@@ -790,6 +791,18 @@ export const projectService = {
 
     if (!updated) {
       return { ok: false, reason: "project_not_found" };
+    }
+
+    if (input.domain) {
+      const domain = await ensureProjectDomainRecord(
+        updated,
+        input.domain,
+        actor,
+      );
+
+      if (!domain) {
+        return { ok: false, reason: "domain_exists" };
+      }
     }
 
     const latestDeployment =

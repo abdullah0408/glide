@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { query } from "../../database/query.js";
+import { query, type QueryExecutor } from "../../database/query.js";
 import type { DomainProvisioningPatch, DomainRecord } from "./domain.types.js";
 
 function createDomainId(): string {
@@ -116,8 +116,9 @@ export const domainRepository = {
   async assignProject(
     id: string,
     projectId: string | null,
+    executor: QueryExecutor = query,
   ): Promise<DomainRecord | null> {
-    const rows = await query<DomainRecord>(
+    const rows = await executor<DomainRecord>(
       `
         UPDATE "Domain"
         SET
@@ -132,8 +133,11 @@ export const domainRepository = {
     return rows[0] ?? null;
   },
 
-  async delete(id: string): Promise<DomainRecord | null> {
-    const rows = await query<DomainRecord>(
+  async delete(
+    id: string,
+    executor: QueryExecutor = query,
+  ): Promise<DomainRecord | null> {
+    const rows = await executor<DomainRecord>(
       `
         DELETE FROM "Domain"
         WHERE id = $1

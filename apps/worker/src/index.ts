@@ -10,6 +10,7 @@ import { isJobRunning, runVerifiedJob } from "./job-runner.js";
 import { apiClient } from "./api-client.js";
 import { caddyService } from "./caddy.service.js";
 import { dockerDeploymentService } from "./docker-deployment.service.js";
+import { publicIpService } from "./public-ip.service.js";
 
 const app = express();
 const parseRawJson = express.raw({ type: "application/json", limit: "32kb" });
@@ -282,12 +283,29 @@ const removeCaddyDomain: RequestHandler = async (request, response) => {
   }
 };
 
+const getPublicIp: RequestHandler = async (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  try {
+    const ip = await publicIpService.getServerPublicIp();
+    response.json({ success: true, data: { ip } });
+  } catch (error) {
+    logger.error("public IP lookup failed", { error });
+    response.status(500).json({ error: "Failed to resolve public IP" });
+  }
+};
+
 app.post("/jobs/run", parseRawJson, runJob);
 app.post("/jobs/cleanup", parseRawJson, cleanupJob);
 app.post("/caddy/domain", parseRawJson, applyCaddyDomain);
 app.post("/caddy/reverse-proxy", parseRawJson, applyCaddyReverseProxy);
 app.post("/caddy/dashboard-domain", parseRawJson, applyCaddyDashboardDomain);
 app.post("/caddy/remove-domain", parseRawJson, removeCaddyDomain);
+app.post("/network/public-ip", parseRawJson, getPublicIp);
 
 app.listen(env.port, env.host, () => {
   logger.info("worker listening", {

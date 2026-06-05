@@ -9,6 +9,7 @@ const caddyDomainPath = "/caddy/domain";
 const caddyReverseProxyPath = "/caddy/reverse-proxy";
 const caddyDashboardDomainPath = "/caddy/dashboard-domain";
 const caddyRemoveDomainPath = "/caddy/remove-domain";
+const publicIpPath = "/network/public-ip";
 
 function createSignature(input: {
   secret: string;
@@ -157,13 +158,33 @@ export const workerClient = {
       body: { domain },
     });
   },
+
+  async sendGetPublicIpRequest(
+    node: ServerNodeRecord,
+  ): Promise<{ ip: string }> {
+    return sendSignedWorkerRequest<{ ip: string }>({
+      node,
+      path: publicIpPath,
+      body: {},
+    });
+  },
 };
 
 async function sendSignedWorkerRequest(input: {
   node: ServerNodeRecord;
   path: string;
   body: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<void>;
+async function sendSignedWorkerRequest<T>(input: {
+  node: ServerNodeRecord;
+  path: string;
+  body: Record<string, unknown>;
+}): Promise<T>;
+async function sendSignedWorkerRequest<T = void>(input: {
+  node: ServerNodeRecord;
+  path: string;
+  body: Record<string, unknown>;
+}): Promise<T> {
   assertWorkerConfig(input.node);
 
   const method = "POST";
@@ -200,4 +221,18 @@ async function sendSignedWorkerRequest(input: {
       }`,
     );
   }
+
+  const text = await response.text();
+
+  if (!text) {
+    return undefined as T;
+  }
+
+  const payload = JSON.parse(text) as { success?: boolean; data?: T };
+
+  if (payload.success === true) {
+    return payload.data as T;
+  }
+
+  return undefined as T;
 }

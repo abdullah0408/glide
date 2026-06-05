@@ -95,6 +95,8 @@ services:
       GLIDE_WORKER_SIGNING_SECRET: ${GLIDE_WORKER_SIGNING_SECRET:-dev-worker-signing-secret-change-me}
       GLIDE_WORKER_API_TOKEN: ${GLIDE_WORKER_API_TOKEN:-dev-worker-api-token-change-me}
       GLIDE_WORKER_VERSION: ${GLIDE_WORKER_VERSION:-local}
+      SERVER_PUBLIC_IP: ${SERVER_PUBLIC_IP:-}
+      PUBLIC_IP_LOOKUP_URL: ${PUBLIC_IP_LOOKUP_URL:-https://api.ipify.org}
       DEPLOYMENT_NODE_IMAGE: ${DEPLOYMENT_NODE_IMAGE:-node:22-alpine}
       DEPLOYMENT_HOST_PORT_START: ${DEPLOYMENT_HOST_PORT_START:-3001}
       CADDY_SITES_DIR: /etc/caddy/sites

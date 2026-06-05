@@ -130,13 +130,23 @@ export const domainController: DomainController = {
         return;
       }
 
-      const result = await domainService.updateDomain(
-        id,
-        validation.data,
-        actor,
-      );
+      const result = await domainService.updateDomain(id, validation.data);
 
       if (!result.ok) {
+        if (result.reason === "domain_exists") {
+          response.status(409).json({
+            error: "Domain already exists",
+          });
+          return;
+        }
+
+        if (result.reason === "routing_sync_failed") {
+          response.status(502).json({
+            error: "Domain assignment could not be synced to the worker",
+          });
+          return;
+        }
+
         response.status(404).json({
           error:
             result.reason === "project_not_found"
@@ -195,14 +205,22 @@ export const domainController: DomainController = {
         return;
       }
 
-      const domain = await domainService.deleteDomain(id, actor);
+      const result = await domainService.deleteDomain(id, actor);
 
-      if (!domain) {
+      if (!result.ok) {
+        if (result.reason === "route_delete_failed") {
+          response.status(502).json({
+            error:
+              "Domain route could not be removed, so the domain was not deleted",
+          });
+          return;
+        }
+
         response.status(404).json({ error: "Domain not found" });
         return;
       }
 
-      sendSuccess(response, domain);
+      sendSuccess(response, result.domain);
     } catch (error) {
       next(error);
     }

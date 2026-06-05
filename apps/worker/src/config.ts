@@ -36,6 +36,9 @@ export const env = {
     "GLIDE_WORKER_API_REQUEST_TIMEOUT_MS",
     5000,
   ),
+  serverPublicIp: process.env.SERVER_PUBLIC_IP,
+  publicIpLookupUrl:
+    process.env.PUBLIC_IP_LOOKUP_URL ?? "https://api.ipify.org",
   deploymentNodeImage: process.env.DEPLOYMENT_NODE_IMAGE ?? "node:22-alpine",
   deploymentHostPortStart: numberFromEnv("DEPLOYMENT_HOST_PORT_START", 3001),
   caddySitesDir:

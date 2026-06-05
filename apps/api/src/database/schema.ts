@@ -252,6 +252,38 @@ export async function ensureDatabaseSchema(): Promise<void> {
   `);
 
   await query(`
+    INSERT INTO "Domain" (
+      id,
+      domain,
+      "projectId",
+      status,
+      "sslStatus",
+      "dnsResolved",
+      "httpsReachable",
+      "lastError",
+      "createdAt",
+      "updatedAt"
+    )
+    SELECT
+      'domain_' || substr(md5(p.id || ':' || p.domain), 1, 16),
+      p.domain,
+      p.id,
+      'pending'::"DomainStatus",
+      'pending'::"SslStatus",
+      false,
+      false,
+      NULL,
+      NOW(),
+      NOW()
+    FROM "Project" p
+    ON CONFLICT (domain) DO UPDATE
+    SET
+      "projectId" = EXCLUDED."projectId",
+      "updatedAt" = NOW()
+    WHERE "Domain"."projectId" IS NULL;
+  `);
+
+  await query(`
     DO $$
     BEGIN
       ALTER TABLE "Project"

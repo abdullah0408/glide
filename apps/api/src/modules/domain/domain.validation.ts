@@ -62,7 +62,10 @@ const domainSchema = z
     const ascii = domainToASCII(withoutTrailingDot);
 
     if (!ascii || !DOMAIN_PATTERN.test(ascii)) {
-      ctx.addIssue({ code: "custom", message: "domain must be a valid hostname" });
+      ctx.addIssue({
+        code: "custom",
+        message: "domain must be a valid hostname",
+      });
     }
   })
   .transform((domain) => {

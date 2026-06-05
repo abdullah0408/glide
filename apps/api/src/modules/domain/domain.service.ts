@@ -1,6 +1,8 @@
+import { withTransaction } from "../../database/query.js";
 import { logger } from "../../config/logger.js";
 import { emailDispatcher } from "../email/email.dispatcher.js";
 import { projectRepository } from "../project/project.repository.js";
+import type { DeploymentRecord } from "../project/project.types.js";
 import type { User } from "../user/user.types.js";
 import { caddyService } from "./caddy.service.js";
 import { domainProvisioningWorker } from "./domain-provisioning.worker.js";
@@ -21,7 +23,12 @@ type DomainMutationResult =
     }
   | {
       ok: false;
-      reason: "domain_exists" | "domain_not_found" | "project_not_found";
+      reason:
+        | "domain_exists"
+        | "domain_not_found"
+        | "project_not_found"
+        | "routing_sync_failed"
+        | "route_delete_failed";
     };
 
 function toDomainResponse(domain: DomainRecord): DomainResponse {
@@ -49,6 +56,36 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
+function deploymentUpstream(deployment: DeploymentRecord): string | null {
+  if (!deployment.runtimeHost || !deployment.runtimePort) {
+    return null;
+  }
+
+  return `${deployment.runtimeHost}:${deployment.runtimePort}`;
+}
+
+async function syncDomainRouting(domain: DomainRecord): Promise<void> {
+  if (!domain.projectId) {
+    await caddyService.removeDomain(domain.domain);
+    return;
+  }
+
+  const deployment = await projectRepository.findLatestRunningDeployment(
+    domain.projectId,
+  );
+  const upstream = deployment ? deploymentUpstream(deployment) : null;
+
+  if (!upstream) {
+    logger.info("domain assignment saved without active deployment", {
+      domain: domain.domain,
+      projectId: domain.projectId,
+    });
+    return;
+  }
+
+  await caddyService.applyReverseProxy(domain.domain, upstream, domain.projectId);
+}
+
 export const domainService = {
   async createDomain(
     input: CreateDomainInput,
@@ -57,14 +94,6 @@ export const domainService = {
     const existingDomain = await domainRepository.findByDomain(input.domain);
 
     if (existingDomain) {
-      return { ok: false, reason: "domain_exists" };
-    }
-
-    const existingProjectDomain = await projectRepository.findProjectByDomain(
-      input.domain,
-    );
-
-    if (existingProjectDomain) {
       return { ok: false, reason: "domain_exists" };
     }
 
@@ -132,7 +161,6 @@ export const domainService = {
   async updateDomain(
     id: string,
     input: UpdateDomainInput,
-    _actor: User,
   ): Promise<DomainMutationResult> {
     if (input.projectId) {
       const project = await projectRepository.findProjectById(input.projectId);
@@ -142,7 +170,42 @@ export const domainService = {
       }
     }
 
-    const domain = await domainRepository.assignProject(id, input.projectId);
+    let domain: DomainRecord | null;
+    let routingSyncError: unknown;
+
+    try {
+      domain = await withTransaction(async (query) => {
+        const assignedDomain = await domainRepository.assignProject(
+          id,
+          input.projectId,
+          query,
+        );
+
+        if (!assignedDomain) {
+          return null;
+        }
+
+        try {
+          await syncDomainRouting(assignedDomain);
+        } catch (error) {
+          routingSyncError = error;
+          throw error;
+        }
+
+        return assignedDomain;
+      });
+    } catch (error) {
+      if (!routingSyncError) {
+        throw error;
+      }
+
+      logger.warn("failed to sync domain routing", {
+        domainId: id,
+        projectId: input.projectId,
+        error: routingSyncError,
+      });
+      return { ok: false, reason: "routing_sync_failed" };
+    }
 
     if (!domain) {
       return { ok: false, reason: "domain_not_found" };
@@ -151,19 +214,42 @@ export const domainService = {
     return { ok: true, domain: toDomainResponse(domain) };
   },
 
-  async deleteDomain(id: string, actor: User): Promise<DomainResponse | null> {
-    const domain = await domainRepository.delete(id);
+  async deleteDomain(id: string, actor: User): Promise<DomainMutationResult> {
+    let domain: DomainRecord | null;
+    let routeDeleteError: unknown;
 
-    if (!domain) {
-      return null;
+    try {
+      domain = await withTransaction(async (query) => {
+        const deletedDomain = await domainRepository.delete(id, query);
+
+        if (!deletedDomain) {
+          return null;
+        }
+
+        try {
+          await caddyService.removeDomain(deletedDomain.domain);
+        } catch (error) {
+          routeDeleteError = error;
+          throw error;
+        }
+
+        return deletedDomain;
+      });
+    } catch (error) {
+      if (!routeDeleteError) {
+        throw error;
+      }
+
+      logger.warn("failed to remove domain route during delete", {
+        domainId: id,
+        error: routeDeleteError,
+      });
+      return { ok: false, reason: "route_delete_failed" };
     }
 
-    await caddyService.removeDomain(domain.domain).catch((error) => {
-      logger.warn("failed to remove caddy domain config", {
-        domain: domain.domain,
-        error,
-      });
-    });
+    if (!domain) {
+      return { ok: false, reason: "domain_not_found" };
+    }
 
     void emailDispatcher.dispatch({
       type: "domain.deleted",
@@ -171,7 +257,7 @@ export const domainService = {
       actor,
     });
 
-    return toDomainResponse(domain);
+    return { ok: true, domain: toDomainResponse(domain) };
   },
 
   async retryProvisioning(
