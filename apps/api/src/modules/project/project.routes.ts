@@ -46,6 +46,16 @@ projectRoutes.get(
   requirePermission("logs:view"),
   projectController.getAnalytics,
 );
+projectRoutes.get(
+  "/:id/environments",
+  requirePermission("projects:view"),
+  projectController.getEnvironments,
+);
+projectRoutes.get(
+  "/:id/services",
+  requirePermission("projects:view"),
+  projectController.getServices,
+);
 projectRoutes.post(
   "/:id/deployments",
   requirePermission("projects:deploy"),

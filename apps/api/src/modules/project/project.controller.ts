@@ -22,6 +22,8 @@ type ProjectController = {
   detectFramework: RequestHandler;
   getAll: RequestHandler;
   getOne: RequestHandler;
+  getEnvironments: RequestHandler;
+  getServices: RequestHandler;
   update: RequestHandler;
   deploy: RequestHandler;
   rollback: RequestHandler;
@@ -239,6 +241,50 @@ export const projectController: ProjectController = {
       }
 
       sendSuccess(response, project);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getEnvironments: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const environments = await projectService.getProjectEnvironments(id);
+
+      if (!environments) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, environments);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getServices: async (request, response, next) => {
+    try {
+      const { id } = request.params;
+
+      if (!id) {
+        response.status(400).json({ error: "id is required" });
+        return;
+      }
+
+      const services = await projectService.getProjectServices(id);
+
+      if (!services) {
+        response.status(404).json({ error: "Project not found" });
+        return;
+      }
+
+      sendSuccess(response, services);
     } catch (error) {
       next(error);
     }

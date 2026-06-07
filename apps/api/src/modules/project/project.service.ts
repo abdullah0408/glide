@@ -550,6 +550,26 @@ export const projectService = {
     return toProjectResponse(project, latestDeployment);
   },
 
+  async getProjectEnvironments(projectId: string) {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return null;
+    }
+
+    return projectRepository.findProjectEnvironments(projectId);
+  },
+
+  async getProjectServices(projectId: string) {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return null;
+    }
+
+    return projectRepository.findProjectServices(projectId);
+  },
+
   async getDeployments(projectId: string): Promise<Deployment[] | null> {
     const project = await projectRepository.findProjectById(projectId);
 

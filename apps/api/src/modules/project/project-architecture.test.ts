@@ -229,3 +229,32 @@ describe("projectRepository.createProject", () => {
     );
   });
 });
+
+describe("projectRepository release model reads", () => {
+  it("lists project environments in repository order", async () => {
+    mocks.query.mockResolvedValueOnce([environmentRow()]);
+
+    const environments =
+      await projectRepository.findProjectEnvironments("project_1");
+
+    expect(environments).toHaveLength(1);
+    expect(environments[0]?.slug).toBe("production");
+    expect(mocks.query).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "ProjectEnvironment"'),
+      ["project_1"],
+    );
+  });
+
+  it("lists project services", async () => {
+    mocks.query.mockResolvedValueOnce([serviceRow()]);
+
+    const services = await projectRepository.findProjectServices("project_1");
+
+    expect(services).toHaveLength(1);
+    expect(services[0]?.slug).toBe("web");
+    expect(mocks.query).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "ProjectService"'),
+      ["project_1"],
+    );
+  });
+});

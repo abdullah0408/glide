@@ -430,6 +430,60 @@ export const projectRepository = {
     `);
   },
 
+  findProjectEnvironments(
+    projectId: string,
+  ): Promise<ProjectEnvironmentRecord[]> {
+    return query<ProjectEnvironmentRecord>(
+      `
+        SELECT
+          id,
+          "projectId",
+          name,
+          slug,
+          "environmentVariables",
+          "releaseRetentionCount",
+          "imageRetentionCount",
+          "logRetentionDays",
+          "createdAt",
+          "updatedAt"
+        FROM "ProjectEnvironment"
+        WHERE "projectId" = $1
+        ORDER BY
+          CASE WHEN slug = 'production' THEN 0 ELSE 1 END,
+          name ASC
+      `,
+      [projectId],
+    );
+  },
+
+  findProjectServices(projectId: string): Promise<ProjectServiceRecord[]> {
+    return query<ProjectServiceRecord>(
+      `
+        SELECT
+          id,
+          "projectId",
+          name,
+          slug,
+          "repositoryUrl",
+          "gitRef",
+          "rootDirectory",
+          "buildStrategy",
+          "dockerfilePath",
+          "composeServiceName",
+          port,
+          "healthCheckPath",
+          "requiredForPromotion",
+          "isPublic",
+          "createdAt",
+          "updatedAt"
+        FROM "ProjectService"
+        WHERE "projectId" = $1
+        ORDER BY name ASC
+      `,
+      [projectId],
+    );
+  },
+
   async deleteProject(id: string): Promise<ProjectRecord | null> {
     const rows = await query<ProjectRecord>(
       `
