@@ -69,6 +69,38 @@ type ProjectAnalyticsEntry = {
   timestamp: string;
 };
 
+type ProjectEnvironment = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  environmentVariables: string;
+  releaseRetentionCount: number;
+  imageRetentionCount: number;
+  logRetentionDays: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ProjectService = {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  repositoryUrl: string;
+  gitRef: string;
+  rootDirectory: string;
+  buildStrategy: string;
+  dockerfilePath: string | null;
+  composeServiceName: string | null;
+  port: number | null;
+  healthCheckPath: string | null;
+  requiredForPromotion: boolean;
+  isPublic: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type DeploymentTimelineStepId =
   | "queued"
   | "cloning"
@@ -119,6 +151,8 @@ export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
+  const [environments, setEnvironments] = useState<ProjectEnvironment[]>([]);
+  const [services, setServices] = useState<ProjectService[]>([]);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
   const [manualBuildServerId, setManualBuildServerId] = useState("");
@@ -144,14 +178,19 @@ export function ProjectDetailPage() {
     }
 
     try {
-      const [nextProject, nextDeployments] = await Promise.all([
-        apiFetch<Project>(`/projects/${id}`),
-        canViewLogs
-          ? apiFetch<Deployment[]>(`/projects/${id}/deployments`)
-          : Promise.resolve([]),
-      ]);
+      const [nextProject, nextEnvironments, nextServices, nextDeployments] =
+        await Promise.all([
+          apiFetch<Project>(`/projects/${id}`),
+          apiFetch<ProjectEnvironment[]>(`/projects/${id}/environments`),
+          apiFetch<ProjectService[]>(`/projects/${id}/services`),
+          canViewLogs
+            ? apiFetch<Deployment[]>(`/projects/${id}/deployments`)
+            : Promise.resolve([]),
+        ]);
 
       setProject(nextProject);
+      setEnvironments(nextEnvironments);
+      setServices(nextServices);
       setDeployments(nextDeployments);
       setActiveDeploymentId((current) => {
         if (current && nextDeployments.some((item) => item.id === current)) {
@@ -164,6 +203,8 @@ export function ProjectDetailPage() {
     } catch (err) {
       setError(errorMessage(err, "Unable to load project."));
       setProject(null);
+      setEnvironments([]);
+      setServices([]);
     } finally {
       setIsLoading(false);
     }
@@ -456,6 +497,10 @@ export function ProjectDetailPage() {
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
         <div className="flex flex-col gap-4">
           <ProjectSettings project={project} />
+          <ProjectArchitecture
+            environments={environments}
+            services={services}
+          />
           {canViewLogs ? (
             <>
               <DeploymentTimeline deployment={activeDeployment} />
@@ -963,6 +1008,92 @@ function ProjectSettings({ project }: { project: Project }) {
           />
         </div>
       ) : null}
+    </section>
+  );
+}
+
+function ProjectArchitecture({
+  environments,
+  services,
+}: {
+  environments: ProjectEnvironment[];
+  services: ProjectService[];
+}) {
+  return (
+    <section className="rounded-md border border-border bg-background p-5">
+      <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+        Architecture
+      </h2>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div>
+          <h3 className="text-xs font-semibold text-foreground">Environments</h3>
+          <div className="mt-2 overflow-hidden rounded-md border border-border">
+            {environments.length > 0 ? (
+              environments.map((environment) => (
+                <div
+                  key={environment.id}
+                  className="grid grid-cols-[1fr_auto] gap-3 border-b border-border px-3 py-2 last:border-b-0"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-foreground">
+                      {environment.name}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      releases {environment.releaseRetentionCount} / images{" "}
+                      {environment.imageRetentionCount} / logs{" "}
+                      {environment.logRetentionDays}d
+                    </p>
+                  </div>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {environment.slug}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <p className="px-3 py-3 text-xs text-muted-foreground">
+                No environments.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <h3 className="text-xs font-semibold text-foreground">Services</h3>
+          <div className="mt-2 overflow-hidden rounded-md border border-border">
+            {services.length > 0 ? (
+              services.map((service) => (
+                <div
+                  key={service.id}
+                  className="border-b border-border px-3 py-2 last:border-b-0"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p className="truncate text-xs font-medium text-foreground">
+                      {service.name}
+                    </p>
+                    <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {service.buildStrategy}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                    {service.repositoryUrl || "compose service"} /{" "}
+                    {service.rootDirectory}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    port {service.port ?? "none"} /{" "}
+                    {service.requiredForPromotion ? "required" : "optional"} /{" "}
+                    {service.healthCheckPath ?? "tcp health check"}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p className="px-3 py-3 text-xs text-muted-foreground">
+                No services.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   );
 }
