@@ -1,7 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import type { User } from "../user/user.types.js";
-import { hasPermission, isAdmin, requirePermission } from "./permissions.js";
+import {
+  hasPermission,
+  hasProjectPermission,
+  isAdmin,
+  requirePermission,
+} from "./permissions.js";
 
 function makeUser(overrides: Partial<User> = {}): User {
   return {
@@ -42,6 +47,49 @@ describe("hasPermission", () => {
 
   it("returns false for an undefined user", () => {
     expect(hasPermission(undefined, "projects:view")).toBe(false);
+  });
+});
+
+describe("hasProjectPermission", () => {
+  it("grants admins project permissions implicitly", () => {
+    expect(
+      hasProjectPermission(
+        makeUser({ role: "admin" }),
+        "project_1",
+        "project:rollback",
+      ),
+    ).toBe(true);
+  });
+
+  it("allows global permissions to satisfy project scoped checks", () => {
+    expect(
+      hasProjectPermission(
+        makeUser({ permissions: ["projects:deploy"] }),
+        "project_1",
+        "project:rollback",
+      ),
+    ).toBe(true);
+  });
+
+  it("allows matching project scoped grants", () => {
+    expect(
+      hasProjectPermission(makeUser(), "project_1", "project:logs:view", [
+        { projectId: "project_1", permission: "project:logs:view" },
+      ]),
+    ).toBe(true);
+  });
+
+  it("denies missing users and unrelated project grants", () => {
+    expect(
+      hasProjectPermission(undefined, "project_1", "project:view", [
+        { projectId: "project_1", permission: "project:view" },
+      ]),
+    ).toBe(false);
+    expect(
+      hasProjectPermission(makeUser(), "project_1", "project:view", [
+        { projectId: "project_2", permission: "project:view" },
+      ]),
+    ).toBe(false);
   });
 });
 

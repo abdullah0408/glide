@@ -193,8 +193,10 @@ export {
 } from "./marketplace.js";
 export {
   isPermission,
+  isProjectPermission,
   isUserRole,
   PERMISSIONS,
+  PROJECT_PERMISSIONS,
   USER_ASSIGNABLE_PERMISSIONS,
   USER_ROLES,
 } from "./permissions.js";
@@ -217,6 +219,7 @@ export type {
 } from "./marketplace.js";
 export type {
   Permission,
+  ProjectPermission,
   UserAssignablePermission,
   UserRole,
 } from "./permissions.js";

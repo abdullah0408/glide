@@ -28,6 +28,19 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
+export const PROJECT_PERMISSIONS = [
+  "project:view",
+  "project:edit",
+  "project:deploy",
+  "project:redeploy",
+  "project:rollback",
+  "project:logs:view",
+  "project:domains:manage",
+  "project:resources:manage",
+] as const;
+
+export type ProjectPermission = (typeof PROJECT_PERMISSIONS)[number];
+
 export const USER_ASSIGNABLE_PERMISSIONS = PERMISSIONS;
 
 export type UserAssignablePermission = Permission;
@@ -43,5 +56,14 @@ export function isPermission(value: unknown): value is Permission {
   return (
     typeof value === "string" &&
     (PERMISSIONS as readonly string[]).includes(value)
+  );
+}
+
+export function isProjectPermission(
+  value: unknown,
+): value is ProjectPermission {
+  return (
+    typeof value === "string" &&
+    (PROJECT_PERMISSIONS as readonly string[]).includes(value)
   );
 }
