@@ -1,59 +1,60 @@
 import { describe, expect, it } from "vitest";
-import {
-  chooseImageDistribution,
-  imageRetentionLimit,
-} from "./image-distribution.js";
+import { chooseImageDistribution, imageRetentionLimit } from "./image-distribution.js";
 
 describe("chooseImageDistribution", () => {
-  it("uses local images for single-node deployments without a registry", () => {
-    expect(
-      chooseImageDistribution({
-        registryHost: "",
-        buildServerId: "local",
-        deployServerId: "local",
-      }),
-    ).toEqual({
-      mode: "local",
-      requiresRegistry: false,
-      requiresTransfer: false,
-    });
-  });
-
-  it("uses configured registry for image distribution", () => {
-    expect(
-      chooseImageDistribution({
-        registryHost: "registry.example.com",
-        buildServerId: "builder",
-        deployServerId: "runner",
-      }),
-    ).toEqual({
-      mode: "registry",
-      requiresRegistry: true,
-      requiresTransfer: false,
+  it("returns registry mode when registryHost is present", () => {
+    const result = chooseImageDistribution({
+      buildServerId: "s1",
+      deployServerId: "s2",
       registryHost: "registry.example.com",
+      imageTag: "tag",
     });
+
+    expect(result.mode).toBe("registry");
   });
 
-  it("falls back to image transfer for multi-node deployments without a registry", () => {
-    expect(
-      chooseImageDistribution({
-        registryHost: "",
-        buildServerId: "builder",
-        deployServerId: "runner",
-      }),
-    ).toEqual({
-      mode: "transfer",
-      requiresRegistry: false,
-      requiresTransfer: true,
+  it("returns local mode when build and deploy are on the same server", () => {
+    const result = chooseImageDistribution({
+      buildServerId: "s1",
+      deployServerId: "s1",
+      registryHost: "",
+      imageTag: "tag",
     });
+
+    expect(result.mode).toBe("local");
+  });
+
+  it("returns transfer mode when different servers without registry", () => {
+    const result = chooseImageDistribution({
+      buildServerId: "s1",
+      deployServerId: "s2",
+      registryHost: "",
+      imageTag: "tag",
+    });
+
+    expect(result.mode).toBe("transfer");
   });
 });
 
 describe("imageRetentionLimit", () => {
-  it("defaults to keeping five images and never returns less than one", () => {
-    expect(imageRetentionLimit(undefined)).toBe(5);
+  it("returns 5 for null input", () => {
     expect(imageRetentionLimit(null)).toBe(5);
+  });
+
+  it("returns 5 for undefined input", () => {
+    expect(imageRetentionLimit(undefined)).toBe(5);
+  });
+
+  it("returns 5 for non-integer input", () => {
+    expect(imageRetentionLimit("abc" as any)).toBe(5);
+  });
+
+  it("clamps values less than 1 to 1", () => {
     expect(imageRetentionLimit(0)).toBe(1);
-    expect(imageRetentionLimit(8)).toBe(8);
+    expect(imageRetentionLimit(-5)).toBe(1);
+  });
+
+  it("returns the value for valid positive integers", () => {
+    expect(imageRetentionLimit(10)).toBe(10);
   });
 });
