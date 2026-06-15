@@ -1,7 +1,11 @@
 import { Router, type Router as ExpressRouter } from "express";
 import { requireAuth } from "../auth/auth.middleware.js";
-import { requirePermission } from "../auth/permissions.js";
+import {
+  requireAnyPermission,
+  requirePermission,
+} from "../auth/permissions.js";
 import { projectController } from "./project.controller.js";
+import { projectReleaseController } from "./project-release.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
 
@@ -95,6 +99,61 @@ projectRoutes.delete(
   "/:projectId/services/:serviceId",
   requirePermission("projects:edit"),
   projectController.deleteService,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/release-groups",
+  requireAnyPermission(["projects:view", "logs:view"]),
+  projectReleaseController.listReleaseGroups,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups",
+  requirePermission("projects:deploy"),
+  projectReleaseController.createReleaseGroup,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId",
+  requireAnyPermission(["projects:view", "logs:view"]),
+  projectReleaseController.getReleaseGroup,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/promote",
+  requirePermission("projects:deploy"),
+  projectReleaseController.promoteReleaseGroup,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/discard",
+  requirePermission("projects:deploy"),
+  projectReleaseController.discardReleaseGroup,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/cancel",
+  requirePermission("projects:deploy"),
+  projectReleaseController.cancelReleaseGroup,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases",
+  requirePermission("logs:view"),
+  projectReleaseController.listServiceReleases,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases/:serviceReleaseId",
+  requirePermission("logs:view"),
+  projectReleaseController.getServiceRelease,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases/:serviceReleaseId/logs",
+  requirePermission("logs:view"),
+  projectReleaseController.getServiceReleaseLogs,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases/:serviceReleaseId/retry",
+  requirePermission("projects:deploy"),
+  projectReleaseController.retryServiceRelease,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases/:serviceReleaseId/stop",
+  requirePermission("projects:deploy"),
+  projectReleaseController.stopServiceRelease,
 );
 projectRoutes.post(
   "/:id/deployments",

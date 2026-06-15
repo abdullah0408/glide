@@ -64,3 +64,20 @@ export function requirePermission(permission: Permission): RequestHandler {
     next();
   };
 }
+
+export function requireAnyPermission(
+  permissions: readonly Permission[],
+): RequestHandler {
+  return (request, response, next) => {
+    if (
+      !permissions.some((permission) =>
+        hasPermission(request.auth?.user, permission),
+      )
+    ) {
+      response.status(403).json({ error: "Permission denied" });
+      return;
+    }
+
+    next();
+  };
+}

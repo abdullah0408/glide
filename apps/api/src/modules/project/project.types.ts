@@ -158,6 +158,17 @@ export type ServiceReleaseRecord = {
   finishedAt: Date | null;
 };
 
+export type ServiceReleaseWithServiceRecord = ServiceReleaseRecord & {
+  serviceName: string;
+  serviceSlug: string;
+  requiredForPromotion: boolean;
+  isPublic: boolean;
+};
+
+export type ReleaseGroupWithServiceReleasesRecord = ReleaseGroupRecord & {
+  serviceReleases: ServiceReleaseWithServiceRecord[];
+};
+
 export type RouteRecord = {
   id: string;
   projectId: string | null;
