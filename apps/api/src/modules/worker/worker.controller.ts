@@ -3,8 +3,10 @@ import type { ServerNodeCapability } from "@glide/shared";
 import { sendSuccess } from "../../utils/api-response.js";
 import {
   isDeploymentStatus,
+  isServiceReleaseStatus,
   workerService,
   type WorkerJobStatusPatch,
+  type WorkerServiceReleaseStatusPatch,
 } from "./worker.service.js";
 
 type WorkerController = {
@@ -13,6 +15,11 @@ type WorkerController = {
   updateJobStatus: RequestHandler;
   appendJobLogs: RequestHandler;
   getCancellation: RequestHandler;
+  getServiceReleaseManifest: RequestHandler;
+  getServiceReleaseCancellation: RequestHandler;
+  updateServiceReleaseStatus: RequestHandler;
+  appendServiceReleaseLogs: RequestHandler;
+  updateServiceReleaseHealth: RequestHandler;
 };
 
 function errorStatus(error: unknown): number {
@@ -125,6 +132,46 @@ function parseStatusPatch(body: unknown): WorkerJobStatusPatch {
   if (payload.finished === true) {
     patch.finishedAt = new Date();
   }
+
+  return patch;
+}
+
+function parseServiceReleaseStatusPatch(
+  body: unknown,
+): WorkerServiceReleaseStatusPatch {
+  if (!body || typeof body !== "object") {
+    throw new Error("Request body must be an object");
+  }
+
+  const payload = body as Record<string, unknown>;
+  const { status } = payload;
+
+  if (!isServiceReleaseStatus(status)) {
+    throw new Error("status is required");
+  }
+
+  const patch: WorkerServiceReleaseStatusPatch = { status };
+  const commitSha = optionalString(payload.commitSha, "commitSha");
+  const imageTag = optionalString(payload.imageTag, "imageTag");
+  const swarmServiceName = optionalString(
+    payload.swarmServiceName,
+    "swarmServiceName",
+  );
+  const runtimeHost = optionalString(payload.runtimeHost, "runtimeHost");
+  const runtimePort =
+    optionalNumber(payload.runtimePort, "runtimePort") ??
+    optionalNumber(payload.hostPort, "hostPort");
+  const previewDomain = optionalString(payload.previewDomain, "previewDomain");
+  const error = optionalString(payload.error, "error");
+
+  if (commitSha !== undefined) patch.commitSha = commitSha;
+  if (imageTag !== undefined) patch.imageTag = imageTag;
+  if (swarmServiceName !== undefined) patch.swarmServiceName = swarmServiceName;
+  if (runtimeHost !== undefined) patch.runtimeHost = runtimeHost;
+  if (runtimePort !== undefined) patch.runtimePort = runtimePort;
+  if (previewDomain !== undefined) patch.previewDomain = previewDomain;
+  if (error !== undefined) patch.error = error;
+  if (payload.finished === true) patch.finishedAt = new Date();
 
   return patch;
 }
@@ -338,6 +385,231 @@ export const workerController: WorkerController = {
 
       sendSuccess(response, { cancelled });
     } catch (error) {
+      next(error);
+    }
+  },
+
+  getServiceReleaseManifest: async (request, response, next) => {
+    try {
+      const { serviceReleaseId } = request.params;
+
+      if (!serviceReleaseId) {
+        response.status(400).json({ error: "serviceReleaseId is required" });
+        return;
+      }
+
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const manifest = await workerService.getServiceReleaseManifest(
+        serviceReleaseId,
+        request.workerId,
+      );
+
+      if (!manifest) {
+        response.status(404).json({ error: "Service release not found" });
+        return;
+      }
+
+      sendSuccess(response, manifest);
+    } catch (error) {
+      const status = errorStatus(error);
+
+      if (status !== 500) {
+        response.status(status).json({
+          error: error instanceof Error ? error.message : "Worker API error",
+        });
+        return;
+      }
+
+      next(error);
+    }
+  },
+
+  getServiceReleaseCancellation: async (request, response, next) => {
+    try {
+      const { serviceReleaseId } = request.params;
+
+      if (!serviceReleaseId) {
+        response.status(400).json({ error: "serviceReleaseId is required" });
+        return;
+      }
+
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const cancelled = await workerService.isServiceReleaseCancelled(
+        serviceReleaseId,
+        request.workerId,
+      );
+
+      if (cancelled === null) {
+        response.status(404).json({ error: "Service release not found" });
+        return;
+      }
+
+      sendSuccess(response, { cancelled });
+    } catch (error) {
+      const status = errorStatus(error);
+
+      if (status !== 500) {
+        response.status(status).json({
+          error: error instanceof Error ? error.message : "Worker API error",
+        });
+        return;
+      }
+
+      next(error);
+    }
+  },
+
+  updateServiceReleaseStatus: async (request, response, next) => {
+    try {
+      const { serviceReleaseId } = request.params;
+
+      if (!serviceReleaseId) {
+        response.status(400).json({ error: "serviceReleaseId is required" });
+        return;
+      }
+
+      let patch: WorkerServiceReleaseStatusPatch;
+
+      try {
+        patch = parseServiceReleaseStatusPatch(request.body);
+      } catch (error) {
+        response.status(400).json({
+          error: error instanceof Error ? error.message : "Invalid status body",
+        });
+        return;
+      }
+
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const updated = await workerService.updateServiceReleaseStatus(
+        serviceReleaseId,
+        request.workerId,
+        patch,
+      );
+
+      if (!updated) {
+        response.status(404).json({ error: "Service release not found" });
+        return;
+      }
+
+      sendSuccess(response, { accepted: true });
+    } catch (error) {
+      const status = errorStatus(error);
+
+      if (status !== 500) {
+        response.status(status).json({
+          error: error instanceof Error ? error.message : "Worker API error",
+        });
+        return;
+      }
+
+      next(error);
+    }
+  },
+
+  appendServiceReleaseLogs: async (request, response, next) => {
+    try {
+      const { serviceReleaseId } = request.params;
+      const { chunk } = request.body as { chunk?: unknown };
+
+      if (!serviceReleaseId) {
+        response.status(400).json({ error: "serviceReleaseId is required" });
+        return;
+      }
+
+      if (typeof chunk !== "string" || !chunk) {
+        response.status(400).json({ error: "chunk is required" });
+        return;
+      }
+
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const updated = await workerService.appendServiceReleaseLogs(
+        serviceReleaseId,
+        request.workerId,
+        chunk,
+      );
+
+      if (!updated) {
+        response.status(404).json({ error: "Service release not found" });
+        return;
+      }
+
+      sendSuccess(response, { accepted: true });
+    } catch (error) {
+      const status = errorStatus(error);
+
+      if (status !== 500) {
+        response.status(status).json({
+          error: error instanceof Error ? error.message : "Worker API error",
+        });
+        return;
+      }
+
+      next(error);
+    }
+  },
+
+  updateServiceReleaseHealth: async (request, response, next) => {
+    try {
+      const { serviceReleaseId } = request.params;
+      const body = request.body as { healthy?: unknown; error?: unknown };
+
+      if (!serviceReleaseId) {
+        response.status(400).json({ error: "serviceReleaseId is required" });
+        return;
+      }
+
+      if (typeof body.healthy !== "boolean") {
+        response.status(400).json({ error: "healthy is required" });
+        return;
+      }
+
+      if (!request.workerId) {
+        response.status(401).json({ error: "Unknown worker" });
+        return;
+      }
+
+      const updated = await workerService.updateServiceReleaseStatus(
+        serviceReleaseId,
+        request.workerId,
+        {
+          status: body.healthy ? "healthy" : "failed",
+          ...(typeof body.error === "string" ? { error: body.error } : {}),
+          finishedAt: new Date(),
+        },
+      );
+
+      if (!updated) {
+        response.status(404).json({ error: "Service release not found" });
+        return;
+      }
+
+      sendSuccess(response, { accepted: true });
+    } catch (error) {
+      const status = errorStatus(error);
+
+      if (status !== 500) {
+        response.status(status).json({
+          error: error instanceof Error ? error.message : "Worker API error",
+        });
+        return;
+      }
+
       next(error);
     }
   },
