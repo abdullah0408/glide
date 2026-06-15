@@ -2,9 +2,14 @@ import { domainToASCII } from "node:url";
 import { z } from "zod/v4";
 import { normalizeDomain } from "../domain/domain.validation.js";
 import type {
+  BuildStrategy,
   CreateComposeProjectInput,
   CreateGitProjectInput,
+  CreateProjectEnvironmentInput,
+  CreateServiceInput,
+  UpdateProjectEnvironmentInput,
   UpdateProjectInput,
+  UpdateProjectServiceInput,
 } from "./project.types.js";
 
 type ValidationResult<T> =
@@ -24,7 +29,15 @@ const GIT_URL_PATTERN =
   /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?|git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?)$/;
 const SAFE_DIRECTORY_PATTERN = /^[A-Za-z0-9._/-]+$/;
 const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
+const SAFE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BUILD_STRATEGIES = [
+  "auto",
+  "dockerfile",
+  "compose-service",
+  "nixpacks",
+  "buildpack",
+] as const satisfies readonly BuildStrategy[];
 
 const requiredText = (field: string) =>
   z
@@ -138,6 +151,44 @@ const portSchema = z
     error: "port must be an integer between 1 and 65535",
   });
 
+const nullablePortSchema = z
+  .union([z.number(), z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return null;
+    }
+
+    return Number(value);
+  })
+  .refine((port) => port === null || (Number.isInteger(port) && port >= 1 && port <= 65535), {
+    error: "port must be an integer between 1 and 65535",
+  });
+
+const optionalNullablePortSchema = z
+  .union([z.number(), z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined) {
+      return undefined;
+    }
+
+    if (value === null || value === "") {
+      return null;
+    }
+
+    return Number(value);
+  })
+  .refine(
+    (port) =>
+      port === undefined ||
+      port === null ||
+      (Number.isInteger(port) && port >= 1 && port <= 65535),
+    {
+      error: "port must be an integer between 1 and 65535",
+    },
+  );
+
 const environmentVariablesSchema = z
   .union([z.string({ error: "environmentVariables must be a string" }), z.null()])
   .optional()
@@ -205,6 +256,63 @@ function slugifyName(name: string): string {
 
   return slug || "app";
 }
+
+const slugSchema = (field = "slug") =>
+  z
+    .string({ error: `${field} must be a string` })
+    .trim()
+    .toLowerCase()
+    .min(1, { error: `${field} is required` })
+    .max(64, { error: `${field} must be 64 characters or fewer` })
+    .regex(SAFE_SLUG_PATTERN, {
+      error: `${field} must use lowercase letters, numbers, and single hyphens`,
+    });
+
+const optionalNullableTextSchema = (field: string) =>
+  z
+    .union([z.string({ error: `${field} must be a string` }), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined) {
+        return undefined;
+      }
+
+      if (value === null) {
+        return null;
+      }
+
+      const normalized = value.trim();
+      return normalized || null;
+    });
+
+const retentionCountSchema = (field: string, fallback: number) =>
+  z
+    .union([z.number(), z.string(), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === null || value === "") {
+        return fallback;
+      }
+
+      return Number(value);
+    })
+    .refine((value) => Number.isInteger(value) && value >= 1 && value <= 100, {
+      error: `${field} must be an integer between 1 and 100`,
+    });
+
+const logRetentionDaysSchema = z
+  .union([z.number(), z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === undefined || value === null || value === "") {
+      return 30;
+    }
+
+    return Number(value);
+  })
+  .refine((value) => Number.isInteger(value) && value >= 1 && value <= 3650, {
+    error: "logRetentionDays must be an integer between 1 and 3650",
+  });
 
 export function defaultProjectDomain(name: string, baseDomain: string): string {
   return normalizeDomain(`${slugifyName(name)}.${baseDomain}`);
@@ -354,6 +462,201 @@ export function validateUpdateProject(
   }
   if (parsed.data.defaultDeployServerId !== undefined) {
     input.defaultDeployServerId = parsed.data.defaultDeployServerId;
+  }
+
+  return { success: true, data: input };
+}
+
+export function validateCreateEnvironment(
+  body: unknown,
+  projectId: string,
+): ValidationResult<CreateProjectEnvironmentInput> {
+  const schema = z
+    .object({
+      name: requiredText("name"),
+      slug: slugSchema().optional(),
+      environmentVariables: environmentVariablesSchema,
+      releaseRetentionCount: retentionCountSchema("releaseRetentionCount", 3),
+      imageRetentionCount: retentionCountSchema("imageRetentionCount", 5),
+      logRetentionDays: logRetentionDaysSchema,
+    })
+    .transform((input): CreateProjectEnvironmentInput => ({
+      projectId,
+      name: input.name,
+      slug: input.slug ?? slugifyName(input.name),
+      environmentVariables: input.environmentVariables,
+      releaseRetentionCount: input.releaseRetentionCount,
+      imageRetentionCount: input.imageRetentionCount,
+      logRetentionDays: input.logRetentionDays,
+    }));
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+
+  return { success: true, data: parsed.data };
+}
+
+export function validateUpdateEnvironment(
+  body: unknown,
+): ValidationResult<UpdateProjectEnvironmentInput> {
+  const schema = z
+    .object({
+      name: requiredText("name").optional(),
+      environmentVariables: environmentVariablesSchema.optional(),
+      releaseRetentionCount: retentionCountSchema(
+        "releaseRetentionCount",
+        3,
+      ).optional(),
+      imageRetentionCount: retentionCountSchema(
+        "imageRetentionCount",
+        5,
+      ).optional(),
+      logRetentionDays: logRetentionDaysSchema.optional(),
+    })
+    .refine((input) => Object.keys(input).length > 0, {
+      error: "At least one field is required",
+    });
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+
+  const input: UpdateProjectEnvironmentInput = {};
+  if (parsed.data.name !== undefined) input.name = parsed.data.name;
+  if (parsed.data.environmentVariables !== undefined) {
+    input.environmentVariables = parsed.data.environmentVariables;
+  }
+  if (parsed.data.releaseRetentionCount !== undefined) {
+    input.releaseRetentionCount = parsed.data.releaseRetentionCount;
+  }
+  if (parsed.data.imageRetentionCount !== undefined) {
+    input.imageRetentionCount = parsed.data.imageRetentionCount;
+  }
+  if (parsed.data.logRetentionDays !== undefined) {
+    input.logRetentionDays = parsed.data.logRetentionDays;
+  }
+
+  return { success: true, data: input };
+}
+
+export function validateCreateService(
+  body: unknown,
+): ValidationResult<CreateServiceInput> {
+  const schema = z
+    .object({
+      name: requiredText("name"),
+      slug: slugSchema().optional(),
+      repositoryUrl: z
+        .union([repositoryUrlSchema, z.literal(""), z.null()])
+        .optional()
+        .transform((value) => value ?? ""),
+      gitRef: gitRefSchema,
+      rootDirectory: rootDirectorySchema,
+      buildStrategy: z.enum(BUILD_STRATEGIES).optional().default("auto"),
+      dockerfilePath: optionalNullableTextSchema("dockerfilePath"),
+      composeServiceName: optionalNullableTextSchema("composeServiceName"),
+      port: nullablePortSchema,
+      healthCheckPath: optionalNullableTextSchema("healthCheckPath"),
+      requiredForPromotion: z.boolean().optional().default(true),
+      isPublic: z.boolean().optional().default(true),
+    })
+    .transform((input): CreateServiceInput => ({
+      name: input.name,
+      slug: input.slug ?? slugifyName(input.name),
+      repositoryUrl: input.repositoryUrl,
+      gitRef: input.gitRef,
+      rootDirectory: input.rootDirectory,
+      buildStrategy: input.buildStrategy,
+      dockerfilePath: input.dockerfilePath ?? null,
+      composeServiceName: input.composeServiceName ?? null,
+      port: input.port,
+      healthCheckPath: input.healthCheckPath ?? null,
+      requiredForPromotion: input.requiredForPromotion,
+      isPublic: input.isPublic,
+    }));
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+
+  return { success: true, data: parsed.data };
+}
+
+export function validateUpdateService(
+  body: unknown,
+): ValidationResult<UpdateProjectServiceInput> {
+  const schema = z
+    .object({
+      name: requiredText("name").optional(),
+      repositoryUrl: z
+        .union([repositoryUrlSchema, z.literal(""), z.null()])
+        .optional()
+        .transform((value) => {
+          if (value === undefined) return undefined;
+          return value ?? "";
+        }),
+      gitRef: gitRefSchema.optional(),
+      rootDirectory: rootDirectorySchema.optional(),
+      buildStrategy: z.enum(BUILD_STRATEGIES).optional(),
+      dockerfilePath: optionalNullableTextSchema("dockerfilePath"),
+      composeServiceName: optionalNullableTextSchema("composeServiceName"),
+      port: optionalNullablePortSchema,
+      healthCheckPath: optionalNullableTextSchema("healthCheckPath"),
+      requiredForPromotion: z.boolean().optional(),
+      isPublic: z.boolean().optional(),
+    })
+    .refine((input) => Object.keys(input).length > 0, {
+      error: "At least one field is required",
+    });
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+
+  const input: UpdateProjectServiceInput = {};
+  if (parsed.data.name !== undefined) input.name = parsed.data.name;
+  if (parsed.data.repositoryUrl !== undefined) {
+    input.repositoryUrl = parsed.data.repositoryUrl;
+  }
+  if (parsed.data.gitRef !== undefined) input.gitRef = parsed.data.gitRef;
+  if (parsed.data.rootDirectory !== undefined) {
+    input.rootDirectory = parsed.data.rootDirectory;
+  }
+  if (parsed.data.buildStrategy !== undefined) {
+    input.buildStrategy = parsed.data.buildStrategy;
+  }
+  if (parsed.data.dockerfilePath !== undefined) {
+    input.dockerfilePath = parsed.data.dockerfilePath;
+  }
+  if (parsed.data.composeServiceName !== undefined) {
+    input.composeServiceName = parsed.data.composeServiceName;
+  }
+  if (parsed.data.port !== undefined) input.port = parsed.data.port;
+  if (parsed.data.healthCheckPath !== undefined) {
+    input.healthCheckPath = parsed.data.healthCheckPath;
+  }
+  if (parsed.data.requiredForPromotion !== undefined) {
+    input.requiredForPromotion = parsed.data.requiredForPromotion;
+  }
+  if (parsed.data.isPublic !== undefined) {
+    input.isPublic = parsed.data.isPublic;
   }
 
   return { success: true, data: input };

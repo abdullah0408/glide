@@ -51,10 +51,50 @@ projectRoutes.get(
   requirePermission("projects:view"),
   projectController.getEnvironments,
 );
+projectRoutes.post(
+  "/:projectId/environments",
+  requirePermission("projects:edit"),
+  projectController.createEnvironment,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId",
+  requirePermission("projects:view"),
+  projectController.getEnvironment,
+);
+projectRoutes.patch(
+  "/:projectId/environments/:environmentId",
+  requirePermission("projects:edit"),
+  projectController.updateEnvironment,
+);
+projectRoutes.delete(
+  "/:projectId/environments/:environmentId",
+  requirePermission("projects:edit"),
+  projectController.deleteEnvironment,
+);
 projectRoutes.get(
   "/:id/services",
   requirePermission("projects:view"),
   projectController.getServices,
+);
+projectRoutes.post(
+  "/:projectId/services",
+  requirePermission("projects:edit"),
+  projectController.createService,
+);
+projectRoutes.get(
+  "/:projectId/services/:serviceId",
+  requirePermission("projects:view"),
+  projectController.getService,
+);
+projectRoutes.patch(
+  "/:projectId/services/:serviceId",
+  requirePermission("projects:edit"),
+  projectController.updateService,
+);
+projectRoutes.delete(
+  "/:projectId/services/:serviceId",
+  requirePermission("projects:edit"),
+  projectController.deleteService,
 );
 projectRoutes.post(
   "/:id/deployments",

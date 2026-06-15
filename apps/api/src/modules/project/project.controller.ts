@@ -12,8 +12,12 @@ import { validateDetectFrameworkRequest } from "./project-detection.validation.j
 import { projectService } from "./project.service.js";
 import {
   normalizeGitRef,
+  validateCreateEnvironment,
   validateCreateProject,
+  validateCreateService,
+  validateUpdateEnvironment,
   validateUpdateProject,
+  validateUpdateService,
 } from "./project.validation.js";
 
 type ProjectController = {
@@ -23,7 +27,15 @@ type ProjectController = {
   getAll: RequestHandler;
   getOne: RequestHandler;
   getEnvironments: RequestHandler;
+  getEnvironment: RequestHandler;
+  createEnvironment: RequestHandler;
+  updateEnvironment: RequestHandler;
+  deleteEnvironment: RequestHandler;
   getServices: RequestHandler;
+  getService: RequestHandler;
+  createService: RequestHandler;
+  updateService: RequestHandler;
+  deleteService: RequestHandler;
   update: RequestHandler;
   deploy: RequestHandler;
   rollback: RequestHandler;
@@ -60,6 +72,10 @@ function readSourceDeploymentId(body: unknown): string | null {
 
   const value = (body as Record<string, unknown>).deploymentId;
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function projectIdParam(params: Record<string, string | undefined>): string | null {
+  return params.projectId ?? params.id ?? null;
 }
 
 function safeEqual(left: string, right: string): boolean {
@@ -268,6 +284,165 @@ export const projectController: ProjectController = {
     }
   },
 
+  getEnvironment: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { environmentId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!environmentId) {
+        response.status(400).json({ error: "environmentId is required" });
+        return;
+      }
+
+      const environment = await projectService.getProjectEnvironment(
+        projectId,
+        environmentId,
+      );
+
+      if (!environment) {
+        response.status(404).json({ error: "Environment not found" });
+        return;
+      }
+
+      sendSuccess(response, environment);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  createEnvironment: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      const validation = validateCreateEnvironment(request.body, projectId);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.createProjectEnvironment(
+        validation.data,
+      );
+
+      if (!result.ok) {
+        response
+          .status(result.reason === "environment_exists" ? 409 : 404)
+          .json({
+            error:
+              result.reason === "environment_exists"
+                ? "Environment slug already exists"
+                : "Project not found",
+          });
+        return;
+      }
+
+      sendSuccess(response, result.environment, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  updateEnvironment: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { environmentId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!environmentId) {
+        response.status(400).json({ error: "environmentId is required" });
+        return;
+      }
+
+      const validation = validateUpdateEnvironment(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.updateProjectEnvironment(
+        projectId,
+        environmentId,
+        validation.data,
+      );
+
+      if (!result.ok) {
+        response.status(404).json({
+          error:
+            result.reason === "project_not_found"
+              ? "Project not found"
+              : "Environment not found",
+        });
+        return;
+      }
+
+      sendSuccess(response, result.environment);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  deleteEnvironment: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { environmentId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!environmentId) {
+        response.status(400).json({ error: "environmentId is required" });
+        return;
+      }
+
+      const result = await projectService.deleteProjectEnvironment(
+        projectId,
+        environmentId,
+      );
+
+      if (!result.ok) {
+        const messages = {
+          project_not_found: "Project not found",
+          environment_not_found: "Environment not found",
+          environment_exists: "Environment slug already exists",
+          production_environment: "Production environment cannot be deleted",
+          environment_in_use:
+            "Environment has active releases, routes, or resources",
+        };
+        response
+          .status(
+            result.reason === "project_not_found" ||
+              result.reason === "environment_not_found"
+              ? 404
+              : 409,
+          )
+          .json({ error: messages[result.reason] });
+        return;
+      }
+
+      sendSuccess(response, result.environment);
+    } catch (error) {
+      next(error);
+    }
+  },
+
   getServices: async (request, response, next) => {
     try {
       const { id } = request.params;
@@ -285,6 +460,164 @@ export const projectController: ProjectController = {
       }
 
       sendSuccess(response, services);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  getService: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { serviceId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!serviceId) {
+        response.status(400).json({ error: "serviceId is required" });
+        return;
+      }
+
+      const service = await projectService.getProjectService(
+        projectId,
+        serviceId,
+      );
+
+      if (!service) {
+        response.status(404).json({ error: "Service not found" });
+        return;
+      }
+
+      sendSuccess(response, service);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  createService: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      const validation = validateCreateService(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.createProjectService(
+        projectId,
+        validation.data,
+      );
+
+      if (!result.ok) {
+        response
+          .status(result.reason === "service_exists" ? 409 : 404)
+          .json({
+            error:
+              result.reason === "service_exists"
+                ? "Service slug already exists"
+                : "Project not found",
+          });
+        return;
+      }
+
+      sendSuccess(response, result.service, 201);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  updateService: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { serviceId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!serviceId) {
+        response.status(400).json({ error: "serviceId is required" });
+        return;
+      }
+
+      const validation = validateUpdateService(request.body);
+
+      if (!validation.success) {
+        response.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const result = await projectService.updateProjectService(
+        projectId,
+        serviceId,
+        validation.data,
+      );
+
+      if (!result.ok) {
+        response.status(404).json({
+          error:
+            result.reason === "project_not_found"
+              ? "Project not found"
+              : "Service not found",
+        });
+        return;
+      }
+
+      sendSuccess(response, result.service);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  deleteService: async (request, response, next) => {
+    try {
+      const projectId = projectIdParam(request.params);
+      const { serviceId } = request.params;
+
+      if (!projectId) {
+        response.status(400).json({ error: "projectId is required" });
+        return;
+      }
+
+      if (!serviceId) {
+        response.status(400).json({ error: "serviceId is required" });
+        return;
+      }
+
+      const result = await projectService.deleteProjectService(
+        projectId,
+        serviceId,
+      );
+
+      if (!result.ok) {
+        const messages = {
+          project_not_found: "Project not found",
+          service_not_found: "Service not found",
+          service_exists: "Service slug already exists",
+          service_in_use: "Service is still targeted by a route",
+        };
+        response
+          .status(
+            result.reason === "project_not_found" ||
+              result.reason === "service_not_found"
+              ? 404
+              : 409,
+          )
+          .json({ error: messages[result.reason] });
+        return;
+      }
+
+      sendSuccess(response, result.service);
     } catch (error) {
       next(error);
     }

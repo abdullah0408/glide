@@ -92,6 +92,40 @@ export type CreateProjectServiceInput = {
   isPublic: boolean;
 };
 
+export type CreateProjectEnvironmentInput = {
+  projectId: string;
+  name: string;
+  slug: string;
+  environmentVariables: string;
+  releaseRetentionCount: number;
+  imageRetentionCount: number;
+  logRetentionDays: number;
+};
+
+export type UpdateProjectEnvironmentInput = Partial<{
+  name: string;
+  environmentVariables: string;
+  releaseRetentionCount: number;
+  imageRetentionCount: number;
+  logRetentionDays: number;
+}>;
+
+export type CreateServiceInput = Omit<CreateProjectServiceInput, "projectId">;
+
+export type UpdateProjectServiceInput = Partial<{
+  name: string;
+  repositoryUrl: string;
+  gitRef: string;
+  rootDirectory: string;
+  buildStrategy: BuildStrategy;
+  dockerfilePath: string | null;
+  composeServiceName: string | null;
+  port: number | null;
+  healthCheckPath: string | null;
+  requiredForPromotion: boolean;
+  isPublic: boolean;
+}>;
+
 export type ReleaseGroupRecord = {
   id: string;
   projectId: string;

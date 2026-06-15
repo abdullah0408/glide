@@ -23,10 +23,16 @@ import type { User } from "../user/user.types.js";
 import { workerClient } from "../worker/worker-client.js";
 import { projectRepository } from "./project.repository.js";
 import type {
+  CreateProjectEnvironmentInput,
+  CreateServiceInput,
   CreateProjectInput,
   DeploymentRecord,
+  ProjectEnvironmentRecord,
+  ProjectServiceRecord,
   ProjectRecord,
+  UpdateProjectEnvironmentInput,
   UpdateProjectInput,
+  UpdateProjectServiceInput,
 } from "./project.types.js";
 
 const execFileAsync = promisify(execFile);
@@ -405,6 +411,38 @@ type RollbackDeploymentResult =
         | "unsupported_project_kind";
     };
 
+type EnvironmentMutationResult =
+  | { ok: true; environment: ProjectEnvironmentRecord }
+  | {
+      ok: false;
+      reason:
+        | "project_not_found"
+        | "environment_not_found"
+        | "environment_exists"
+        | "production_environment"
+        | "environment_in_use";
+    };
+
+type ServiceMutationResult =
+  | { ok: true; service: ProjectServiceRecord }
+  | {
+      ok: false;
+      reason:
+        | "project_not_found"
+        | "service_not_found"
+        | "service_exists"
+        | "service_in_use";
+    };
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "23505"
+  );
+}
+
 async function failDeployment(
   deploymentId: string,
   error: unknown,
@@ -568,6 +606,188 @@ export const projectService = {
     }
 
     return projectRepository.findProjectServices(projectId);
+  },
+
+  async getProjectEnvironment(
+    projectId: string,
+    environmentId: string,
+  ): Promise<ProjectEnvironmentRecord | null> {
+    return projectRepository.findProjectEnvironmentById(
+      projectId,
+      environmentId,
+    );
+  },
+
+  async createProjectEnvironment(
+    input: CreateProjectEnvironmentInput,
+  ): Promise<EnvironmentMutationResult> {
+    const project = await projectRepository.findProjectById(input.projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    try {
+      const environment =
+        await projectRepository.createProjectEnvironment(input);
+      return { ok: true, environment };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return { ok: false, reason: "environment_exists" };
+      }
+
+      throw error;
+    }
+  },
+
+  async updateProjectEnvironment(
+    projectId: string,
+    environmentId: string,
+    input: UpdateProjectEnvironmentInput,
+  ): Promise<EnvironmentMutationResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    const environment = await projectRepository.updateProjectEnvironment(
+      projectId,
+      environmentId,
+      input,
+    );
+
+    if (!environment) {
+      return { ok: false, reason: "environment_not_found" };
+    }
+
+    return { ok: true, environment };
+  },
+
+  async deleteProjectEnvironment(
+    projectId: string,
+    environmentId: string,
+  ): Promise<EnvironmentMutationResult> {
+    const environment = await projectRepository.findProjectEnvironmentById(
+      projectId,
+      environmentId,
+    );
+
+    if (!environment) {
+      const project = await projectRepository.findProjectById(projectId);
+      return {
+        ok: false,
+        reason: project ? "environment_not_found" : "project_not_found",
+      };
+    }
+
+    if (environment.slug === "production") {
+      return { ok: false, reason: "production_environment" };
+    }
+
+    if (await projectRepository.environmentHasRuntimeReferences(environment.id)) {
+      return { ok: false, reason: "environment_in_use" };
+    }
+
+    const deleted = await projectRepository.deleteProjectEnvironment(
+      projectId,
+      environmentId,
+    );
+
+    if (!deleted) {
+      return { ok: false, reason: "environment_not_found" };
+    }
+
+    return { ok: true, environment: deleted };
+  },
+
+  async getProjectService(
+    projectId: string,
+    serviceId: string,
+  ): Promise<ProjectServiceRecord | null> {
+    return projectRepository.findProjectServiceById(projectId, serviceId);
+  },
+
+  async createProjectService(
+    projectId: string,
+    input: CreateServiceInput,
+  ): Promise<ServiceMutationResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    try {
+      const service = await projectRepository.insertProjectService({
+        projectId,
+        ...input,
+      });
+      return { ok: true, service };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return { ok: false, reason: "service_exists" };
+      }
+
+      throw error;
+    }
+  },
+
+  async updateProjectService(
+    projectId: string,
+    serviceId: string,
+    input: UpdateProjectServiceInput,
+  ): Promise<ServiceMutationResult> {
+    const project = await projectRepository.findProjectById(projectId);
+
+    if (!project) {
+      return { ok: false, reason: "project_not_found" };
+    }
+
+    const service = await projectRepository.updateProjectService(
+      projectId,
+      serviceId,
+      input,
+    );
+
+    if (!service) {
+      return { ok: false, reason: "service_not_found" };
+    }
+
+    return { ok: true, service };
+  },
+
+  async deleteProjectService(
+    projectId: string,
+    serviceId: string,
+  ): Promise<ServiceMutationResult> {
+    const service = await projectRepository.findProjectServiceById(
+      projectId,
+      serviceId,
+    );
+
+    if (!service) {
+      const project = await projectRepository.findProjectById(projectId);
+      return {
+        ok: false,
+        reason: project ? "service_not_found" : "project_not_found",
+      };
+    }
+
+    if (await projectRepository.projectServiceHasRouteTargets(service.id)) {
+      return { ok: false, reason: "service_in_use" };
+    }
+
+    const deleted = await projectRepository.deleteProjectService(
+      projectId,
+      serviceId,
+    );
+
+    if (!deleted) {
+      return { ok: false, reason: "service_not_found" };
+    }
+
+    return { ok: true, service: deleted };
   },
 
   async getDeployments(projectId: string): Promise<Deployment[] | null> {

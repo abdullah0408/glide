@@ -7,6 +7,7 @@ import {
 import { defaultEnvironmentDefaults } from "./project-architecture.js";
 import { defaultServiceInputForProject } from "./project-service-planner.js";
 import type {
+  CreateProjectEnvironmentInput,
   CreateProjectInput,
   CreateProjectServiceInput,
   DeploymentPatch,
@@ -14,7 +15,9 @@ import type {
   ProjectEnvironmentRecord,
   ProjectServiceRecord,
   ProjectRecord,
+  UpdateProjectEnvironmentInput,
   UpdateProjectInput,
+  UpdateProjectServiceInput,
 } from "./project.types.js";
 
 function createId(prefix: string): string {
@@ -373,6 +376,54 @@ export const projectRepository = {
     return rows[0] as ProjectServiceRecord;
   },
 
+  async insertProjectService(
+    input: CreateProjectServiceInput,
+  ): Promise<ProjectServiceRecord> {
+    const id = createId("svc");
+    const rows = await query<ProjectServiceRecord>(
+      `
+        INSERT INTO "ProjectService" (
+          id,
+          "projectId",
+          name,
+          slug,
+          "repositoryUrl",
+          "gitRef",
+          "rootDirectory",
+          "buildStrategy",
+          "dockerfilePath",
+          "composeServiceName",
+          port,
+          "healthCheckPath",
+          "requiredForPromotion",
+          "isPublic",
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+        ${projectServiceReturning}
+      `,
+      [
+        id,
+        input.projectId,
+        input.name,
+        input.slug,
+        input.repositoryUrl,
+        input.gitRef,
+        input.rootDirectory,
+        input.buildStrategy,
+        input.dockerfilePath,
+        input.composeServiceName,
+        input.port,
+        input.healthCheckPath,
+        input.requiredForPromotion,
+        input.isPublic,
+      ],
+    );
+
+    return rows[0] as ProjectServiceRecord;
+  },
+
   async findDefaultEnvironment(
     projectId: string,
   ): Promise<ProjectEnvironmentRecord | null> {
@@ -456,6 +507,173 @@ export const projectRepository = {
     );
   },
 
+  async createProjectEnvironment(
+    input: CreateProjectEnvironmentInput,
+  ): Promise<ProjectEnvironmentRecord> {
+    const id = createId("env");
+    const rows = await query<ProjectEnvironmentRecord>(
+      `
+        INSERT INTO "ProjectEnvironment" (
+          id,
+          "projectId",
+          name,
+          slug,
+          "environmentVariables",
+          "releaseRetentionCount",
+          "imageRetentionCount",
+          "logRetentionDays",
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+        ${environmentReturning}
+      `,
+      [
+        id,
+        input.projectId,
+        input.name,
+        input.slug,
+        input.environmentVariables,
+        input.releaseRetentionCount,
+        input.imageRetentionCount,
+        input.logRetentionDays,
+      ],
+    );
+
+    return rows[0] as ProjectEnvironmentRecord;
+  },
+
+  async findProjectEnvironmentById(
+    projectId: string,
+    environmentId: string,
+  ): Promise<ProjectEnvironmentRecord | null> {
+    const rows = await query<ProjectEnvironmentRecord>(
+      `
+        SELECT
+          id,
+          "projectId",
+          name,
+          slug,
+          "environmentVariables",
+          "releaseRetentionCount",
+          "imageRetentionCount",
+          "logRetentionDays",
+          "createdAt",
+          "updatedAt"
+        FROM "ProjectEnvironment"
+        WHERE "projectId" = $1
+          AND id = $2
+      `,
+      [projectId, environmentId],
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async updateProjectEnvironment(
+    projectId: string,
+    environmentId: string,
+    input: UpdateProjectEnvironmentInput,
+  ): Promise<ProjectEnvironmentRecord | null> {
+    const assignments: string[] = [];
+    const values: Array<string | number> = [projectId, environmentId];
+
+    function addAssignment(column: string, value: string | number): void {
+      values.push(value);
+      assignments.push(`${column} = $${values.length}`);
+    }
+
+    if (input.name !== undefined) {
+      addAssignment("name", input.name);
+    }
+
+    if (input.environmentVariables !== undefined) {
+      addAssignment('"environmentVariables"', input.environmentVariables);
+    }
+
+    if (input.releaseRetentionCount !== undefined) {
+      addAssignment('"releaseRetentionCount"', input.releaseRetentionCount);
+    }
+
+    if (input.imageRetentionCount !== undefined) {
+      addAssignment('"imageRetentionCount"', input.imageRetentionCount);
+    }
+
+    if (input.logRetentionDays !== undefined) {
+      addAssignment('"logRetentionDays"', input.logRetentionDays);
+    }
+
+    if (assignments.length === 0) {
+      return this.findProjectEnvironmentById(projectId, environmentId);
+    }
+
+    const rows = await query<ProjectEnvironmentRecord>(
+      `
+        UPDATE "ProjectEnvironment"
+        SET
+          ${assignments.join(",\n          ")},
+          "updatedAt" = NOW()
+        WHERE "projectId" = $1
+          AND id = $2
+        ${environmentReturning}
+      `,
+      values,
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async deleteProjectEnvironment(
+    projectId: string,
+    environmentId: string,
+  ): Promise<ProjectEnvironmentRecord | null> {
+    const rows = await query<ProjectEnvironmentRecord>(
+      `
+        DELETE FROM "ProjectEnvironment"
+        WHERE "projectId" = $1
+          AND id = $2
+        ${environmentReturning}
+      `,
+      [projectId, environmentId],
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async environmentHasRuntimeReferences(
+    environmentId: string,
+  ): Promise<boolean> {
+    const rows = await query<{ exists: boolean }>(
+      `
+        SELECT EXISTS (
+          SELECT 1
+          FROM "ReleaseGroup"
+          WHERE "environmentId" = $1
+            AND status IN (
+              'queued',
+              'building',
+              'deploying',
+              'partially_healthy',
+              'healthy',
+              'partial_failed',
+              'active'
+            )
+          UNION
+          SELECT 1
+          FROM "Route"
+          WHERE "environmentId" = $1
+          UNION
+          SELECT 1
+          FROM "MarketplaceResource"
+          WHERE "environmentId" = $1
+        ) AS exists
+      `,
+      [environmentId],
+    );
+
+    return Boolean(rows[0]?.exists);
+  },
+
   findProjectServices(projectId: string): Promise<ProjectServiceRecord[]> {
     return query<ProjectServiceRecord>(
       `
@@ -482,6 +700,160 @@ export const projectRepository = {
       `,
       [projectId],
     );
+  },
+
+  async findProjectServiceById(
+    projectId: string,
+    serviceId: string,
+  ): Promise<ProjectServiceRecord | null> {
+    const rows = await query<ProjectServiceRecord>(
+      `
+        SELECT
+          id,
+          "projectId",
+          name,
+          slug,
+          "repositoryUrl",
+          "gitRef",
+          "rootDirectory",
+          "buildStrategy",
+          "dockerfilePath",
+          "composeServiceName",
+          port,
+          "healthCheckPath",
+          "requiredForPromotion",
+          "isPublic",
+          "createdAt",
+          "updatedAt"
+        FROM "ProjectService"
+        WHERE "projectId" = $1
+          AND id = $2
+      `,
+      [projectId, serviceId],
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async updateProjectService(
+    projectId: string,
+    serviceId: string,
+    input: UpdateProjectServiceInput,
+  ): Promise<ProjectServiceRecord | null> {
+    const assignments: string[] = [];
+    const values: Array<string | number | boolean | null> = [
+      projectId,
+      serviceId,
+    ];
+
+    function addAssignment(
+      column: string,
+      value: string | number | boolean | null,
+    ): void {
+      values.push(value);
+      assignments.push(`${column} = $${values.length}`);
+    }
+
+    if (input.name !== undefined) {
+      addAssignment("name", input.name);
+    }
+
+    if (input.repositoryUrl !== undefined) {
+      addAssignment('"repositoryUrl"', input.repositoryUrl);
+    }
+
+    if (input.gitRef !== undefined) {
+      addAssignment('"gitRef"', input.gitRef);
+    }
+
+    if (input.rootDirectory !== undefined) {
+      addAssignment('"rootDirectory"', input.rootDirectory);
+    }
+
+    if (input.buildStrategy !== undefined) {
+      addAssignment('"buildStrategy"', input.buildStrategy);
+    }
+
+    if (input.dockerfilePath !== undefined) {
+      addAssignment('"dockerfilePath"', input.dockerfilePath);
+    }
+
+    if (input.composeServiceName !== undefined) {
+      addAssignment('"composeServiceName"', input.composeServiceName);
+    }
+
+    if (input.port !== undefined) {
+      addAssignment("port", input.port);
+    }
+
+    if (input.healthCheckPath !== undefined) {
+      addAssignment('"healthCheckPath"', input.healthCheckPath);
+    }
+
+    if (input.requiredForPromotion !== undefined) {
+      addAssignment('"requiredForPromotion"', input.requiredForPromotion);
+    }
+
+    if (input.isPublic !== undefined) {
+      addAssignment('"isPublic"', input.isPublic);
+    }
+
+    if (assignments.length === 0) {
+      return this.findProjectServiceById(projectId, serviceId);
+    }
+
+    const rows = await query<ProjectServiceRecord>(
+      `
+        UPDATE "ProjectService"
+        SET
+          ${assignments.join(",\n          ")},
+          "updatedAt" = NOW()
+        WHERE "projectId" = $1
+          AND id = $2
+        ${projectServiceReturning}
+      `,
+      values,
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async deleteProjectService(
+    projectId: string,
+    serviceId: string,
+  ): Promise<ProjectServiceRecord | null> {
+    const rows = await query<ProjectServiceRecord>(
+      `
+        DELETE FROM "ProjectService"
+        WHERE "projectId" = $1
+          AND id = $2
+        ${projectServiceReturning}
+      `,
+      [projectId, serviceId],
+    );
+
+    return rows[0] ?? null;
+  },
+
+  async projectServiceHasRouteTargets(serviceId: string): Promise<boolean> {
+    const rows = await query<{ exists: boolean }>(
+      `
+        SELECT EXISTS (
+          SELECT 1
+          FROM "Route"
+          WHERE "projectServiceId" = $1
+          UNION
+          SELECT 1
+          FROM "Route" r
+          JOIN "ServiceRelease" sr
+            ON sr.id = r."serviceReleaseId"
+          WHERE sr."projectServiceId" = $1
+        ) AS exists
+      `,
+      [serviceId],
+    );
+
+    return Boolean(rows[0]?.exists);
   },
 
   async deleteProject(id: string): Promise<ProjectRecord | null> {
