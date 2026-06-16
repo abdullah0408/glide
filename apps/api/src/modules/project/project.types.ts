@@ -210,6 +210,32 @@ export type BackupTargetRecord = {
   updatedAt: Date;
 };
 
+export type BackupPolicyRecord = {
+  id: string;
+  resourceId: string;
+  targetId: string | null;
+  schedule: string;
+  timezone: string;
+  retentionCount: number;
+  retentionDays: number;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type BackupRunRecord = {
+  id: string;
+  policyId: string;
+  status: string;
+  storagePath: string | null;
+  sizeBytes: string | number | null;
+  checksum: string | null;
+  error: string | null;
+  startedAt: Date | null;
+  completedAt: Date | null;
+  createdAt: Date;
+};
+
 export type ProjectRecord = {
   id: string;
   name: string;

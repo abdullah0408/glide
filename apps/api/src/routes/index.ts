@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authRoutes } from "../modules/auth/auth.routes.js";
+import { backupTargetRoutes } from "../modules/backup/backup-target.routes.js";
 import { domainRoutes } from "../modules/domain/domain.routes.js";
 import { emailRoutes } from "../modules/email/email.routes.js";
 import { githubRoutes } from "../modules/github/github.routes.js";
@@ -16,6 +17,7 @@ export const routes: Router = Router();
 
 routes.get("/", healthController.check);
 routes.use("/auth", authRoutes);
+routes.use("/backup-targets", backupTargetRoutes);
 routes.use("/health", healthRoutes);
 routes.use("/users", userRoutes);
 routes.use("/domains", domainRoutes);

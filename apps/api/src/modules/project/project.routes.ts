@@ -6,6 +6,7 @@ import {
 } from "../auth/permissions.js";
 import { projectController } from "./project.controller.js";
 import { projectReleaseController } from "./project-release.controller.js";
+import { projectResourceController } from "./project-resource.controller.js";
 import { projectRouteController } from "./project-route.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
@@ -178,6 +179,51 @@ projectRoutes.delete(
   requirePermission("domains:delete"),
   requirePermission("projects:edit"),
   projectRouteController.deleteRoute,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/resources",
+  requirePermission("marketplace:view"),
+  projectResourceController.listResources,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/resources",
+  requirePermission("marketplace:install"),
+  projectResourceController.createResource,
+);
+projectRoutes.patch(
+  "/:projectId/environments/:environmentId/resources/:resourceId",
+  requirePermission("marketplace:install"),
+  projectResourceController.updateResource,
+);
+projectRoutes.delete(
+  "/:projectId/environments/:environmentId/resources/:resourceId",
+  requirePermission("marketplace:install"),
+  projectResourceController.deleteResource,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/resources/:resourceId/backup-policies",
+  requirePermission("marketplace:view"),
+  projectResourceController.listBackupPolicies,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/resources/:resourceId/backup-policies",
+  requirePermission("marketplace:install"),
+  projectResourceController.createBackupPolicy,
+);
+projectRoutes.patch(
+  "/:projectId/environments/:environmentId/resources/:resourceId/backup-policies/:policyId",
+  requirePermission("marketplace:install"),
+  projectResourceController.updateBackupPolicy,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/resources/:resourceId/backup-policies/:policyId/run",
+  requirePermission("marketplace:install"),
+  projectResourceController.runBackupPolicy,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/resources/:resourceId/backup-policies/:policyId/runs",
+  requirePermission("marketplace:view"),
+  projectResourceController.listBackupRuns,
 );
 projectRoutes.post(
   "/:id/deployments",
