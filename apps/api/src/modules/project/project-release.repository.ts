@@ -56,6 +56,7 @@ const serviceReleaseColumns = `
   sr."runtimePort",
   sr."previewDomain",
   sr.logs,
+  sr."logsPrunedAt",
   sr.error,
   sr."createdAt",
   sr."updatedAt",
@@ -382,6 +383,7 @@ export const projectReleaseRepository = {
         UPDATE "ServiceRelease"
         SET
           logs = logs || $2,
+          "logsPrunedAt" = NULL,
           "updatedAt" = NOW()
         WHERE id = $1
         RETURNING id
@@ -401,6 +403,7 @@ export const projectReleaseRepository = {
         SET
           status = 'queued',
           logs = logs || $2,
+          "logsPrunedAt" = NULL,
           error = NULL,
           "finishedAt" = NULL,
           "updatedAt" = NOW()

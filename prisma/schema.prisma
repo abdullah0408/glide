@@ -245,6 +245,7 @@ model ServiceRelease {
   runtimePort Int?
   previewDomain String?
   logs String @default("")
+  logsPrunedAt DateTime?
   error String?
   finishedAt DateTime?
 
@@ -401,6 +402,7 @@ model Deployment {
   hostPorts        String @default("[]")
   resolvedCompose  String @default("")
   logs          String @default("")
+  logsPrunedAt  DateTime?
   error         String?
   cancellationRequestedAt DateTime?
 

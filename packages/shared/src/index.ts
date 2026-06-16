@@ -32,6 +32,7 @@ export type Deployment = {
   resolvedCompose: string;
   url: string | null;
   logs: string;
+  logsPrunedAt: string | null;
   error: string | null;
   cancellationRequestedAt: string | null;
   createdAt: string;

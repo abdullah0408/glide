@@ -366,6 +366,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       "previewDomain" text,
       logs text NOT NULL DEFAULT '',
       error text,
+      "logsPrunedAt" timestamp(3),
       "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "finishedAt" timestamp(3),
@@ -381,6 +382,11 @@ export async function ensureDatabaseSchema(): Promise<void> {
   await query(`
     CREATE INDEX IF NOT EXISTS "ServiceRelease_projectServiceId_idx"
     ON "ServiceRelease"("projectServiceId");
+  `);
+
+  await query(`
+    ALTER TABLE "ServiceRelease"
+      ADD COLUMN IF NOT EXISTS "logsPrunedAt" timestamp(3);
   `);
 
   await query(`
@@ -572,6 +578,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       "hostPort" integer,
       logs text NOT NULL DEFAULT '',
       error text,
+      "logsPrunedAt" timestamp(3),
       "createdAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "updatedAt" timestamp(3) NOT NULL DEFAULT NOW(),
       "finishedAt" timestamp(3)
@@ -586,6 +593,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       ADD COLUMN IF NOT EXISTS "rollbackFromDeploymentId" text,
       ADD COLUMN IF NOT EXISTS "hostPorts" text NOT NULL DEFAULT '[]',
       ADD COLUMN IF NOT EXISTS "resolvedCompose" text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "logsPrunedAt" timestamp(3),
       ADD COLUMN IF NOT EXISTS "cancellationRequestedAt" timestamp(3),
       ADD COLUMN IF NOT EXISTS "buildServerId" text,
       ADD COLUMN IF NOT EXISTS "deployServerId" text,

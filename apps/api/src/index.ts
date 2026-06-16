@@ -3,6 +3,7 @@ import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { ensureDatabaseSchema } from "./database/schema.js";
+import { logRetentionService } from "./modules/project/log-retention.service.js";
 import { projectService } from "./modules/project/project.service.js";
 import { serverNodeService } from "./modules/server-node/server-node.service.js";
 import { settingsService } from "./modules/settings/settings.service.js";
@@ -25,6 +26,7 @@ import { createWebSocketServer } from "./modules/websocket/ws-server.js";
     void projectService.recoverQueuedDeployments().catch((error) => {
       logger.error("failed to recover queued deployments", { error });
     });
+    logRetentionService.start();
   });
 })().catch((error) => {
   logger.error("server startup failed", { error });

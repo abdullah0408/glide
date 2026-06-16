@@ -289,6 +289,7 @@ function toDeploymentResponse(deployment: DeploymentRecord): Deployment {
     resolvedCompose: deployment.resolvedCompose,
     url: runtimeUrl(deployment),
     logs: deployment.logs,
+    logsPrunedAt: deployment.logsPrunedAt?.toISOString() ?? null,
     error: deployment.error,
     cancellationRequestedAt:
       deployment.cancellationRequestedAt?.toISOString() ?? null,

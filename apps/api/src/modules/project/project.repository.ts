@@ -105,6 +105,7 @@ const deploymentSelect = `
     d."runtimePort",
     d."resolvedCompose",
     d.logs,
+    d."logsPrunedAt",
     d.error,
     d."cancellationRequestedAt",
     d."createdAt",
@@ -196,6 +197,7 @@ const deploymentReturning = `
     "runtimePort",
     "resolvedCompose",
     logs,
+    "logsPrunedAt",
     error,
     "cancellationRequestedAt",
     "createdAt",
@@ -1124,6 +1126,10 @@ export const projectRepository = {
           "runtimePort" = COALESCE($9::integer, "runtimePort"),
           "resolvedCompose" = COALESCE($10::text, "resolvedCompose"),
           logs = COALESCE($11::text, logs),
+          "logsPrunedAt" = CASE
+            WHEN $11::text IS NULL THEN "logsPrunedAt"
+            ELSE NULL
+          END,
           error = CASE
             WHEN $12::boolean THEN $13::text
             ELSE error
@@ -1221,6 +1227,7 @@ export const projectRepository = {
         UPDATE "Deployment"
         SET
           logs = logs || $2,
+          "logsPrunedAt" = NULL,
           "updatedAt" = NOW()
         WHERE id = $1
       `,

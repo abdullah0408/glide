@@ -152,6 +152,7 @@ export type ServiceReleaseRecord = {
   runtimePort: number | null;
   previewDomain: string | null;
   logs: string;
+  logsPrunedAt: Date | null;
   error: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -279,6 +280,7 @@ export type DeploymentRecord = {
   runtimePort: number | null;
   resolvedCompose: string;
   logs: string;
+  logsPrunedAt: Date | null;
   error: string | null;
   cancellationRequestedAt: Date | null;
   createdAt: Date;

@@ -553,7 +553,7 @@ export const projectReleaseService = {
     environmentId: string,
     releaseGroupId: string,
     serviceReleaseId: string,
-  ): Promise<{ logs: string; logsPrunedAt: null } | null> {
+  ): Promise<{ logs: string; logsPrunedAt: string | null } | null> {
     const serviceRelease = await projectReleaseRepository.findServiceRelease(
       projectId,
       environmentId,
@@ -565,6 +565,9 @@ export const projectReleaseService = {
       return null;
     }
 
-    return { logs: serviceRelease.logs, logsPrunedAt: null };
+    return {
+      logs: serviceRelease.logs,
+      logsPrunedAt: serviceRelease.logsPrunedAt?.toISOString() ?? null,
+    };
   },
 };
