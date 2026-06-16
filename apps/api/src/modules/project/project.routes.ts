@@ -6,6 +6,7 @@ import {
 } from "../auth/permissions.js";
 import { projectController } from "./project.controller.js";
 import { projectReleaseController } from "./project-release.controller.js";
+import { projectRouteController } from "./project-route.controller.js";
 
 export const projectRoutes: ExpressRouter = Router();
 
@@ -154,6 +155,29 @@ projectRoutes.post(
   "/:projectId/environments/:environmentId/release-groups/:releaseGroupId/service-releases/:serviceReleaseId/stop",
   requirePermission("projects:deploy"),
   projectReleaseController.stopServiceRelease,
+);
+projectRoutes.get(
+  "/:projectId/environments/:environmentId/routes",
+  requirePermission("projects:view"),
+  projectRouteController.listRoutes,
+);
+projectRoutes.post(
+  "/:projectId/environments/:environmentId/routes",
+  requirePermission("domains:create"),
+  requirePermission("projects:edit"),
+  projectRouteController.createRoute,
+);
+projectRoutes.patch(
+  "/:projectId/environments/:environmentId/routes/:routeId",
+  requirePermission("domains:edit"),
+  requirePermission("projects:edit"),
+  projectRouteController.updateRoute,
+);
+projectRoutes.delete(
+  "/:projectId/environments/:environmentId/routes/:routeId",
+  requirePermission("domains:delete"),
+  requirePermission("projects:edit"),
+  projectRouteController.deleteRoute,
 );
 projectRoutes.post(
   "/:id/deployments",
