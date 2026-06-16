@@ -29,6 +29,31 @@ export type GitJobManifest = {
   cloneTokenExpiresAt?: string;
 };
 
+export type ServiceReleaseJobManifest = {
+  id: string;
+  releaseGroupId: string;
+  projectId: string;
+  environmentId: string;
+  projectServiceId: string;
+  kind: "service_release";
+  phase: "build" | "deploy" | "full";
+  buildStrategy: "auto" | "dockerfile" | "compose-service" | "nixpacks" | "buildpack";
+  repositoryUrl: string;
+  gitRef: string | null;
+  rootDirectory: string;
+  dockerfilePath: string | null;
+  composeServiceName: string | null;
+  buildCommand: string;
+  startCommand: string;
+  environmentVariables: string;
+  port: number;
+  healthCheckPath: string | null;
+  imageTag: string | null;
+  registry: WorkerRegistryConfig | null;
+  cloneToken?: string;
+  cloneTokenExpiresAt?: string;
+};
+
 export type ComposeJobManifest = {
   id: string;
   projectId: string;
@@ -39,7 +64,10 @@ export type ComposeJobManifest = {
   ports: WorkerComposePort[];
 };
 
-export type JobManifest = GitJobManifest | ComposeJobManifest;
+export type JobManifest =
+  | GitJobManifest
+  | ComposeJobManifest
+  | ServiceReleaseJobManifest;
 
 export type WorkerRegistryConfig = {
   host: string;
@@ -57,6 +85,28 @@ export type JobStatusPayload = {
   runtimeHost?: string;
   runtimePort?: number;
   resolvedCompose?: string;
+  error?: string;
+  finished?: boolean;
+};
+
+export type ServiceReleaseStatusPayload = {
+  status:
+    | "queued"
+    | "building"
+    | "build_failed"
+    | "deploying"
+    | "health_checking"
+    | "healthy"
+    | "failed"
+    | "running"
+    | "stopped";
+  commitSha?: string;
+  imageTag?: string;
+  swarmServiceName?: string;
+  runtimeHost?: string;
+  runtimePort?: number;
+  hostPort?: number;
+  previewDomain?: string;
   error?: string;
   finished?: boolean;
 };
@@ -107,8 +157,24 @@ async function requestApi<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const apiClient = {
-  fetchJobManifest(jobId: string): Promise<JobManifest> {
-    return requestApi<JobManifest>(`/jobs/${encodeURIComponent(jobId)}`);
+  async fetchJobManifest(jobId: string): Promise<JobManifest> {
+    try {
+      return await requestApi<JobManifest>(`/jobs/${encodeURIComponent(jobId)}`);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 404) {
+        return this.fetchServiceReleaseManifest(jobId);
+      }
+
+      throw error;
+    }
+  },
+
+  fetchServiceReleaseManifest(
+    serviceReleaseId: string,
+  ): Promise<ServiceReleaseJobManifest> {
+    return requestApi<ServiceReleaseJobManifest>(
+      `/service-releases/${encodeURIComponent(serviceReleaseId)}`,
+    );
   },
 
   async updateJobStatus(
@@ -144,9 +210,68 @@ export const apiClient = {
     );
   },
 
+  async updateServiceReleaseStatus(
+    serviceReleaseId: string,
+    payload: ServiceReleaseStatusPayload,
+  ): Promise<void> {
+    await requestApi<{ accepted: boolean }>(
+      `/service-releases/${encodeURIComponent(serviceReleaseId)}/status`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async appendServiceReleaseLog(
+    serviceReleaseId: string,
+    chunk: string,
+  ): Promise<void> {
+    if (!chunk) {
+      return;
+    }
+
+    await requestApi<{ accepted: boolean }>(
+      `/service-releases/${encodeURIComponent(serviceReleaseId)}/logs`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ chunk }),
+      },
+    );
+  },
+
+  async reportServiceReleaseHealth(
+    serviceReleaseId: string,
+    payload: { healthy: boolean; error?: string },
+  ): Promise<void> {
+    await requestApi<{ accepted: boolean }>(
+      `/service-releases/${encodeURIComponent(serviceReleaseId)}/health`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
   async isJobCancelled(jobId: string): Promise<boolean> {
     const result = await requestApi<{ cancelled: boolean }>(
       `/jobs/${encodeURIComponent(jobId)}/cancellation`,
+    );
+    return result.cancelled;
+  },
+
+  async isServiceReleaseCancelled(serviceReleaseId: string): Promise<boolean> {
+    const result = await requestApi<{ cancelled: boolean }>(
+      `/service-releases/${encodeURIComponent(serviceReleaseId)}/cancellation`,
     );
     return result.cancelled;
   },

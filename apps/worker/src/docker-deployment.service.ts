@@ -5,7 +5,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { env } from "./config.js";
 import { logger } from "./logger.js";
-import type { GitJobManifest, WorkerRegistryConfig } from "./api-client.js";
+import type {
+  GitJobManifest,
+  ServiceReleaseJobManifest,
+  WorkerRegistryConfig,
+} from "./api-client.js";
 
 const execFileAsync = promisify(execFile);
 const maxBuffer = 1024 * 1024 * 20;
@@ -13,6 +17,8 @@ const appMountPath = "/workspace/app";
 const workspaceMountPath = "/workspace";
 
 type LogWriter = (chunk: string) => Promise<void>;
+
+type DockerJobManifest = GitJobManifest | ServiceReleaseJobManifest;
 
 type CommandOptions = {
   title?: string;
@@ -187,11 +193,51 @@ function runtimeScript(): string {
   ].join("\n");
 }
 
-function runtimeImageDockerfile(job: GitJobManifest): string {
+function dockerLabels(job: DockerJobManifest): string[] {
+  const labels = [
+    "--label",
+    `glide.project-id=${job.projectId}`,
+    "--label",
+    `glide.deployment-id=${job.id}`,
+  ];
+
+  if (job.kind === "service_release") {
+    labels.push(
+      "--label",
+      `glide.environment-id=${job.environmentId}`,
+      "--label",
+      `glide.release-group-id=${job.releaseGroupId}`,
+      "--label",
+      `glide.project-service-id=${job.projectServiceId}`,
+      "--label",
+      `glide.service-release-id=${job.id}`,
+    );
+  }
+
+  return labels;
+}
+
+function runtimeContainerKey(job: DockerJobManifest): string {
+  if (job.kind === "service_release") {
+    return `${job.projectId}-${job.projectServiceId}`;
+  }
+
+  return job.projectId;
+}
+
+function runtimeImageDockerfile(job: DockerJobManifest): string {
   return [
     `FROM ${env.deploymentNodeImage}`,
     `LABEL glide.project-id="${job.projectId}"`,
     `LABEL glide.deployment-id="${job.id}"`,
+    ...(job.kind === "service_release"
+      ? [
+          `LABEL glide.environment-id="${job.environmentId}"`,
+          `LABEL glide.release-group-id="${job.releaseGroupId}"`,
+          `LABEL glide.project-service-id="${job.projectServiceId}"`,
+          `LABEL glide.service-release-id="${job.id}"`,
+        ]
+      : []),
     "WORKDIR /workspace",
     "COPY workspace /workspace",
     "ENV HOSTNAME=0.0.0.0",
@@ -215,7 +261,7 @@ function environmentArgs(entries: string[]): string[] {
   return entries.flatMap((entry) => ["-e", entry]);
 }
 
-function appEnvironment(job: GitJobManifest, command: string): string[] {
+function appEnvironment(job: DockerJobManifest, command: string): string[] {
   return [
     ...parseEnvironmentVariables(job.environmentVariables),
     `PORT=${job.port}`,
@@ -513,7 +559,7 @@ export const dockerDeploymentService = {
   },
 
   async cloneRepository(
-    job: GitJobManifest,
+    job: DockerJobManifest,
     onLog: LogWriter,
   ): Promise<{ volumeName: string; commitSha: string }> {
     const volumeName = this.volumeName(job.projectId, job.id);
@@ -533,10 +579,7 @@ export const dockerDeploymentService = {
       [
         "volume",
         "create",
-        "--label",
-        `glide.project-id=${job.projectId}`,
-        "--label",
-        `glide.deployment-id=${job.id}`,
+        ...dockerLabels(job),
         volumeName,
       ],
       { maxBuffer },
@@ -589,7 +632,7 @@ export const dockerDeploymentService = {
   },
 
   async buildProject(
-    job: GitJobManifest,
+    job: DockerJobManifest,
     volumeName: string,
     onLog: LogWriter,
   ): Promise<{ imageTag: string }> {
@@ -624,7 +667,7 @@ export const dockerDeploymentService = {
   },
 
   async packageRuntimeImage(
-    job: GitJobManifest,
+    job: DockerJobManifest,
     volumeName: string,
     imageTag: string,
     onLog: LogWriter,
@@ -702,11 +745,11 @@ export const dockerDeploymentService = {
   },
 
   async runContainer(
-    job: GitJobManifest,
+    job: DockerJobManifest,
     volumeName: string,
     onLog: LogWriter,
   ): Promise<{ containerName: string; hostPort: number; url: string }> {
-    const containerName = this.containerName(job.projectId);
+    const containerName = this.containerName(runtimeContainerKey(job));
     await onLog(
       `\nRemoving previous container ${containerName} if it exists\n`,
     );
@@ -723,10 +766,7 @@ export const dockerDeploymentService = {
         "-d",
         "--name",
         containerName,
-        "--label",
-        `glide.project-id=${job.projectId}`,
-        "--label",
-        `glide.deployment-id=${job.id}`,
+        ...dockerLabels(job),
         "-p",
         `${hostPort}:${job.port}`,
         "-v",
@@ -757,11 +797,11 @@ export const dockerDeploymentService = {
   },
 
   async runImageContainer(
-    job: GitJobManifest,
+    job: DockerJobManifest,
     imageTag: string,
     onLog: LogWriter,
   ): Promise<{ containerName: string; hostPort: number; url: string }> {
-    const containerName = this.containerName(job.projectId);
+    const containerName = this.containerName(runtimeContainerKey(job));
     await onLog(
       `\nRemoving previous container ${containerName} if it exists\n`,
     );
@@ -778,10 +818,7 @@ export const dockerDeploymentService = {
         "-d",
         "--name",
         containerName,
-        "--label",
-        `glide.project-id=${job.projectId}`,
-        "--label",
-        `glide.deployment-id=${job.id}`,
+        ...dockerLabels(job),
         "-p",
         `${hostPort}:${job.port}`,
         ...environmentArgs(
