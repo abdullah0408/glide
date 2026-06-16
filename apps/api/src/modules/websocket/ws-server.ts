@@ -2,11 +2,14 @@ import type { Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { logger } from "../../config/logger.js";
 import { authService } from "../auth/auth.service.js";
+import { hasPermission } from "../auth/permissions.js";
 import { SESSION_COOKIE_NAME } from "../auth/session-cookie.js";
 import { logBus } from "./log-bus.js";
 
 type ClientState = {
   deploymentIds: Set<string>;
+  serviceReleaseIds: Set<string>;
+  canViewLogs: boolean;
   alive: boolean;
 };
 
@@ -42,7 +45,12 @@ export function createWebSocketServer(httpServer: Server): WebSocketServer {
         return;
       }
 
-      const state: ClientState = { deploymentIds: new Set(), alive: true };
+      const state: ClientState = {
+        deploymentIds: new Set(),
+        serviceReleaseIds: new Set(),
+        canViewLogs: hasPermission(session.user, "logs:view"),
+        alive: true,
+      };
       clients.set(ws, state);
 
       ws.on("message", (raw) => {
@@ -50,12 +58,27 @@ export function createWebSocketServer(httpServer: Server): WebSocketServer {
           const msg = JSON.parse(String(raw)) as {
             type?: string;
             deploymentId?: string;
+            serviceReleaseId?: string;
           };
+
+          if (!state.canViewLogs) {
+            return;
+          }
 
           if (msg.type === "subscribe" && typeof msg.deploymentId === "string") {
             state.deploymentIds.add(msg.deploymentId);
           } else if (msg.type === "unsubscribe" && typeof msg.deploymentId === "string") {
             state.deploymentIds.delete(msg.deploymentId);
+          } else if (
+            msg.type === "subscribe" &&
+            typeof msg.serviceReleaseId === "string"
+          ) {
+            state.serviceReleaseIds.add(msg.serviceReleaseId);
+          } else if (
+            msg.type === "unsubscribe" &&
+            typeof msg.serviceReleaseId === "string"
+          ) {
+            state.serviceReleaseIds.delete(msg.serviceReleaseId);
           }
         } catch {
           // ignore malformed messages
@@ -94,12 +117,20 @@ export function createWebSocketServer(httpServer: Server): WebSocketServer {
   });
 
   // Subscribe to log bus and fan out to interested clients
-  logBus.subscribe((deploymentId, chunk) => {
-    const payload = JSON.stringify({ type: "log", deploymentId, chunk });
-
+  logBus.subscribe((streamId, chunk) => {
     for (const [ws, state] of clients) {
-      if (state.deploymentIds.has(deploymentId) && ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
+      if (ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
+      if (state.deploymentIds.has(streamId)) {
+        ws.send(JSON.stringify({ type: "log", deploymentId: streamId, chunk }));
+      }
+
+      if (state.serviceReleaseIds.has(streamId)) {
+        ws.send(
+          JSON.stringify({ type: "log", serviceReleaseId: streamId, chunk }),
+        );
       }
     }
   });
