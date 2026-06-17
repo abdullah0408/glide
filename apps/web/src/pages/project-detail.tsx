@@ -33,7 +33,10 @@ import { ServerSelect } from "@/components/ui/server-select";
 import { Th } from "@/components/ui/table-header";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { useDeploymentLogs } from "@/lib/use-deployment-logs";
+import {
+  useDeploymentLogs,
+  useServiceReleaseLogs,
+} from "@/lib/use-deployment-logs";
 import {
   deploymentUrl,
   errorMessage,
@@ -101,6 +104,72 @@ type ProjectService = {
   updatedAt: string;
 };
 
+type ReleaseGroupStatus =
+  | "queued"
+  | "building"
+  | "deploying"
+  | "partially_healthy"
+  | "healthy"
+  | "partial_failed"
+  | "failed"
+  | "active"
+  | "superseded"
+  | "discarded";
+
+type ServiceReleaseStatus =
+  | "queued"
+  | "building"
+  | "build_failed"
+  | "deploying"
+  | "health_checking"
+  | "healthy"
+  | "failed"
+  | "running"
+  | "stopped";
+
+type ServiceRelease = {
+  id: string;
+  releaseGroupId: string;
+  projectServiceId: string;
+  serviceName: string;
+  serviceSlug: string;
+  requiredForPromotion: boolean;
+  isPublic: boolean;
+  status: ServiceReleaseStatus;
+  imageTag: string | null;
+  commitSha: string | null;
+  swarmServiceName: string | null;
+  runtimeHost: string | null;
+  runtimePort: number | null;
+  previewDomain: string | null;
+  logs: string;
+  logsPrunedAt: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+};
+
+type ReleaseGroup = {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  status: ReleaseGroupStatus;
+  triggeredByUserId: string | null;
+  commitSelection: string;
+  environmentSnapshot: string;
+  manualPromotionWarningAcceptedAt: string | null;
+  activatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  serviceReleases: ServiceRelease[];
+};
+
+type ServiceReleaseLogsResponse = {
+  logs: string;
+  logsPrunedAt: string | null;
+};
+
 type DeploymentTimelineStepId =
   | "queued"
   | "cloning"
@@ -153,6 +222,10 @@ export function ProjectDetailPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [environments, setEnvironments] = useState<ProjectEnvironment[]>([]);
   const [services, setServices] = useState<ProjectService[]>([]);
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<
+    string | null
+  >(null);
+  const [releaseGroups, setReleaseGroups] = useState<ReleaseGroup[]>([]);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
   const [manualBuildServerId, setManualBuildServerId] = useState("");
@@ -162,10 +235,19 @@ export function ProjectDetailPage() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [releaseGroupError, setReleaseGroupError] = useState<string | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState(true);
+  const [isReleaseGroupLoading, setIsReleaseGroupLoading] = useState(false);
   const [isDeploying, setIsDeploying] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [busyDeploymentId, setBusyDeploymentId] = useState<string | null>(null);
+  const [busyReleaseAction, setBusyReleaseAction] = useState<string | null>(
+    null,
+  );
+  const [pendingPartialPromotion, setPendingPartialPromotion] =
+    useState<ReleaseGroup | null>(null);
   const [showEdit, setShowEdit] = useState(false);
   const canDeployProject = hasPermission("projects:deploy");
   const canEditProject = hasPermission("projects:edit");
@@ -192,6 +274,16 @@ export function ProjectDetailPage() {
       setEnvironments(nextEnvironments);
       setServices(nextServices);
       setDeployments(nextDeployments);
+      setSelectedEnvironmentId((current) => {
+        if (
+          current &&
+          nextEnvironments.some((environment) => environment.id === current)
+        ) {
+          return current;
+        }
+
+        return nextEnvironments[0]?.id ?? null;
+      });
       setActiveDeploymentId((current) => {
         if (current && nextDeployments.some((item) => item.id === current)) {
           return current;
@@ -205,10 +297,38 @@ export function ProjectDetailPage() {
       setProject(null);
       setEnvironments([]);
       setServices([]);
+      setReleaseGroups([]);
+      setSelectedEnvironmentId(null);
     } finally {
       setIsLoading(false);
     }
   }, [canViewLogs, id]);
+
+  const loadReleaseGroups = useCallback(async () => {
+    if (!id || !selectedEnvironmentId) {
+      setReleaseGroups([]);
+      setReleaseGroupError(null);
+      setIsReleaseGroupLoading(false);
+      return;
+    }
+
+    setIsReleaseGroupLoading(true);
+
+    try {
+      const nextReleaseGroups = await apiFetch<ReleaseGroup[]>(
+        `/projects/${id}/environments/${selectedEnvironmentId}/release-groups`,
+      );
+      setReleaseGroups(nextReleaseGroups);
+      setReleaseGroupError(null);
+    } catch (err) {
+      setReleaseGroupError(
+        errorMessage(err, "Unable to load release groups."),
+      );
+      setReleaseGroups([]);
+    } finally {
+      setIsReleaseGroupLoading(false);
+    }
+  }, [id, selectedEnvironmentId]);
 
   const loadAnalytics = useCallback(async () => {
     if (!id) {
@@ -248,6 +368,15 @@ export function ProjectDetailPage() {
       window.clearInterval(analyticsIntervalId);
     };
   }, [id, loadAnalytics, loadData, navigate]);
+
+  useEffect(() => {
+    void loadReleaseGroups();
+    const intervalId = window.setInterval(
+      () => void loadReleaseGroups(),
+      POLL_INTERVAL_MS,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [loadReleaseGroups]);
 
   useEffect(() => {
     if (!canDeployProject && !canEditProject) {
@@ -381,6 +510,102 @@ export function ProjectDetailPage() {
     }
   }
 
+  async function createReleaseGroup() {
+    if (!id || !selectedEnvironmentId || !canDeployProject || busyReleaseAction) {
+      return;
+    }
+
+    setBusyReleaseAction("create");
+    setReleaseGroupError(null);
+
+    try {
+      await apiFetch<ReleaseGroup>(
+        `/projects/${id}/environments/${selectedEnvironmentId}/release-groups`,
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+      await loadReleaseGroups();
+    } catch (err) {
+      setReleaseGroupError(
+        errorMessage(err, "Unable to start release group."),
+      );
+    } finally {
+      setBusyReleaseAction(null);
+    }
+  }
+
+  async function mutateReleaseGroup(
+    releaseGroup: ReleaseGroup,
+    action: "promote" | "discard" | "cancel",
+    options: { acceptPartialPromotionWarning?: boolean } = {},
+  ) {
+    if (!id || !selectedEnvironmentId || !canDeployProject || busyReleaseAction) {
+      return;
+    }
+
+    setBusyReleaseAction(`${action}:${releaseGroup.id}`);
+    setReleaseGroupError(null);
+
+    try {
+      const init: RequestInit = { method: "POST" };
+      if (action === "promote") {
+        init.body = JSON.stringify({
+          acceptPartialPromotionWarning:
+            options.acceptPartialPromotionWarning ?? false,
+        });
+      }
+
+      await apiFetch<ReleaseGroup>(
+        `/projects/${id}/environments/${selectedEnvironmentId}/release-groups/${releaseGroup.id}/${action}`,
+        init,
+      );
+      setPendingPartialPromotion(null);
+      await loadReleaseGroups();
+    } catch (err) {
+      setReleaseGroupError(errorMessage(err, `Unable to ${action} release.`));
+    } finally {
+      setBusyReleaseAction(null);
+    }
+  }
+
+  function promoteReleaseGroup(releaseGroup: ReleaseGroup) {
+    if (needsPartialPromotionWarning(releaseGroup)) {
+      setPendingPartialPromotion(releaseGroup);
+      return;
+    }
+
+    void mutateReleaseGroup(releaseGroup, "promote");
+  }
+
+  async function mutateServiceRelease(
+    releaseGroup: ReleaseGroup,
+    serviceRelease: ServiceRelease,
+    action: "retry" | "stop",
+  ) {
+    if (!id || !selectedEnvironmentId || !canDeployProject || busyReleaseAction) {
+      return;
+    }
+
+    setBusyReleaseAction(`${action}:${serviceRelease.id}`);
+    setReleaseGroupError(null);
+
+    try {
+      await apiFetch<ReleaseGroup>(
+        `/projects/${id}/environments/${selectedEnvironmentId}/release-groups/${releaseGroup.id}/service-releases/${serviceRelease.id}/${action}`,
+        { method: "POST" },
+      );
+      await loadReleaseGroups();
+    } catch (err) {
+      setReleaseGroupError(
+        errorMessage(err, `Unable to ${action} service release.`),
+      );
+    } finally {
+      setBusyReleaseAction(null);
+    }
+  }
+
   if (isLoading) {
     return <LoadingState />;
   }
@@ -408,6 +633,10 @@ export function ProjectDetailPage() {
   const status: DeploymentStatus = project.latestDeployment?.status ?? "stopped";
   const endpoint = projectUrl(project);
   const currentDeployment = activeDeployment ?? deployments[0] ?? null;
+  const selectedEnvironment =
+    environments.find((environment) => environment.id === selectedEnvironmentId) ??
+    environments[0] ??
+    null;
   const rollbackCandidate =
     project.kind === "git"
       ? deployments.find(
@@ -498,8 +727,36 @@ export function ProjectDetailPage() {
         <div className="flex flex-col gap-4">
           <ProjectSettings project={project} />
           <ProjectArchitecture
+            canEdit={canEditProject}
             environments={environments}
+            selectedEnvironmentId={selectedEnvironment?.id ?? null}
             services={services}
+            onEnvironmentSaved={() => void loadData()}
+            onSelectEnvironment={setSelectedEnvironmentId}
+          />
+          <ReleaseGroupsPanel
+            busyAction={busyReleaseAction}
+            canDeploy={canDeployProject}
+            canViewLogs={canViewLogs}
+            environment={selectedEnvironment}
+            error={releaseGroupError}
+            isLoading={isReleaseGroupLoading}
+            projectId={project.id}
+            releaseGroups={releaseGroups}
+            onCancel={(releaseGroup) =>
+              void mutateReleaseGroup(releaseGroup, "cancel")
+            }
+            onCreate={() => void createReleaseGroup()}
+            onDiscard={(releaseGroup) =>
+              void mutateReleaseGroup(releaseGroup, "discard")
+            }
+            onPromote={promoteReleaseGroup}
+            onRetryService={(releaseGroup, serviceRelease) =>
+              void mutateServiceRelease(releaseGroup, serviceRelease, "retry")
+            }
+            onStopService={(releaseGroup, serviceRelease) =>
+              void mutateServiceRelease(releaseGroup, serviceRelease, "stop")
+            }
           />
           {canViewLogs ? (
             <>
@@ -536,6 +793,21 @@ export function ProjectDetailPage() {
           serverNodes={serverNodes}
           onClose={() => setShowEdit(false)}
           onSaved={() => void loadData()}
+        />
+      ) : null}
+
+      {pendingPartialPromotion ? (
+        <PartialPromotionDialog
+          isSubmitting={
+            busyReleaseAction === `promote:${pendingPartialPromotion.id}`
+          }
+          releaseGroup={pendingPartialPromotion}
+          onClose={() => setPendingPartialPromotion(null)}
+          onConfirm={() =>
+            void mutateReleaseGroup(pendingPartialPromotion, "promote", {
+              acceptPartialPromotionWarning: true,
+            })
+          }
         />
       ) : null}
     </>
@@ -733,7 +1005,7 @@ function ControlValue({
   label,
   value,
 }: {
-  copyValue?: string;
+  copyValue?: string | undefined;
   label: string;
   value: string;
 }) {
@@ -1013,12 +1285,25 @@ function ProjectSettings({ project }: { project: Project }) {
 }
 
 function ProjectArchitecture({
+  canEdit,
   environments,
+  selectedEnvironmentId,
   services,
+  onEnvironmentSaved,
+  onSelectEnvironment,
 }: {
+  canEdit: boolean;
   environments: ProjectEnvironment[];
+  selectedEnvironmentId: string | null;
   services: ProjectService[];
+  onEnvironmentSaved: () => void;
+  onSelectEnvironment: (environmentId: string) => void;
 }) {
+  const selectedEnvironment =
+    environments.find((environment) => environment.id === selectedEnvironmentId) ??
+    environments[0] ??
+    null;
+
   return (
     <section className="rounded-md border border-border bg-background p-5">
       <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
@@ -1031,9 +1316,16 @@ function ProjectArchitecture({
           <div className="mt-2 overflow-hidden rounded-md border border-border">
             {environments.length > 0 ? (
               environments.map((environment) => (
-                <div
+                <button
+                  type="button"
                   key={environment.id}
-                  className="grid grid-cols-[1fr_auto] gap-3 border-b border-border px-3 py-2 last:border-b-0"
+                  onClick={() => onSelectEnvironment(environment.id)}
+                  className={[
+                    "grid w-full grid-cols-[1fr_auto] gap-3 border-b border-border px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-secondary/40",
+                    selectedEnvironment?.id === environment.id
+                      ? "bg-secondary/60"
+                      : "",
+                  ].join(" ")}
                 >
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium text-foreground">
@@ -1048,7 +1340,7 @@ function ProjectArchitecture({
                   <span className="font-mono text-[11px] text-muted-foreground">
                     {environment.slug}
                   </span>
-                </div>
+                </button>
               ))
             ) : (
               <p className="px-3 py-3 text-xs text-muted-foreground">
@@ -1094,7 +1386,773 @@ function ProjectArchitecture({
           </div>
         </div>
       </div>
+
+      {selectedEnvironment ? (
+        <EnvironmentSettingsForm
+          canEdit={canEdit}
+          environment={selectedEnvironment}
+          onSaved={onEnvironmentSaved}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function EnvironmentSettingsForm({
+  canEdit,
+  environment,
+  onSaved,
+}: {
+  canEdit: boolean;
+  environment: ProjectEnvironment;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState(() => environmentFormState(environment));
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    setForm(environmentFormState(environment));
+    setError(null);
+  }, [environment]);
+
+  function updateField(field: keyof EnvironmentFormState, value: string) {
+    setForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  async function saveEnvironment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canEdit || isSubmitting) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError(null);
+
+    try {
+      await apiFetch<ProjectEnvironment>(
+        `/projects/${environment.projectId}/environments/${environment.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: form.name.trim(),
+            environmentVariables: form.environmentVariables,
+            releaseRetentionCount: Number(form.releaseRetentionCount),
+            imageRetentionCount: Number(form.imageRetentionCount),
+            logRetentionDays: Number(form.logRetentionDays),
+          }),
+        },
+      );
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to update environment."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={saveEnvironment}
+      className="mt-5 border-t border-border pt-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-xs font-semibold text-foreground">
+            Environment settings
+          </h3>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {environment.slug} updates apply to future release groups.
+          </p>
+        </div>
+        {canEdit ? (
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSubmitting ? (
+              <CircleNotch size={13} className="animate-spin" />
+            ) : null}
+            Save environment
+          </button>
+        ) : null}
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+        <FormField
+          label="Name"
+          value={form.name}
+          onChange={(event) => updateField("name", event.target.value)}
+          readOnly={!canEdit}
+          required
+        />
+        <FormField
+          label="Release retention"
+          type="number"
+          min={1}
+          max={100}
+          value={form.releaseRetentionCount}
+          onChange={(event) =>
+            updateField("releaseRetentionCount", event.target.value)
+          }
+          readOnly={!canEdit}
+          required
+        />
+        <FormField
+          label="Image retention"
+          type="number"
+          min={1}
+          max={100}
+          value={form.imageRetentionCount}
+          onChange={(event) =>
+            updateField("imageRetentionCount", event.target.value)
+          }
+          readOnly={!canEdit}
+          required
+        />
+        <FormField
+          label="Log retention days"
+          type="number"
+          min={1}
+          max={3650}
+          value={form.logRetentionDays}
+          onChange={(event) =>
+            updateField("logRetentionDays", event.target.value)
+          }
+          readOnly={!canEdit}
+          required
+        />
+      </div>
+
+      <div className="mt-4">
+        <EnvVarEditor
+          id={`environment-env-${environment.id}`}
+          readOnly={!canEdit}
+          value={form.environmentVariables}
+          onChange={(value) => updateField("environmentVariables", value)}
+        />
+      </div>
+
+      {error ? <FormAlert message={error} /> : null}
+    </form>
+  );
+}
+
+type EnvironmentFormState = {
+  name: string;
+  environmentVariables: string;
+  releaseRetentionCount: string;
+  imageRetentionCount: string;
+  logRetentionDays: string;
+};
+
+function environmentFormState(
+  environment: ProjectEnvironment,
+): EnvironmentFormState {
+  return {
+    name: environment.name,
+    environmentVariables: environment.environmentVariables,
+    releaseRetentionCount: String(environment.releaseRetentionCount),
+    imageRetentionCount: String(environment.imageRetentionCount),
+    logRetentionDays: String(environment.logRetentionDays),
+  };
+}
+
+function ReleaseGroupsPanel({
+  busyAction,
+  canDeploy,
+  canViewLogs,
+  environment,
+  error,
+  isLoading,
+  projectId,
+  releaseGroups,
+  onCancel,
+  onCreate,
+  onDiscard,
+  onPromote,
+  onRetryService,
+  onStopService,
+}: {
+  busyAction: string | null;
+  canDeploy: boolean;
+  canViewLogs: boolean;
+  environment: ProjectEnvironment | null;
+  error: string | null;
+  isLoading: boolean;
+  projectId: string;
+  releaseGroups: ReleaseGroup[];
+  onCancel: (releaseGroup: ReleaseGroup) => void;
+  onCreate: () => void;
+  onDiscard: (releaseGroup: ReleaseGroup) => void;
+  onPromote: (releaseGroup: ReleaseGroup) => void;
+  onRetryService: (
+    releaseGroup: ReleaseGroup,
+    serviceRelease: ServiceRelease,
+  ) => void;
+  onStopService: (
+    releaseGroup: ReleaseGroup,
+    serviceRelease: ServiceRelease,
+  ) => void;
+}) {
+  const [selectedReleaseGroupId, setSelectedReleaseGroupId] = useState<
+    string | null
+  >(null);
+  const [selectedServiceReleaseId, setSelectedServiceReleaseId] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    setSelectedReleaseGroupId((current) => {
+      if (current && releaseGroups.some((group) => group.id === current)) {
+        return current;
+      }
+
+      return releaseGroups[0]?.id ?? null;
+    });
+  }, [releaseGroups]);
+
+  const selectedReleaseGroup =
+    releaseGroups.find((group) => group.id === selectedReleaseGroupId) ??
+    releaseGroups[0] ??
+    null;
+
+  useEffect(() => {
+    setSelectedServiceReleaseId((current) => {
+      if (
+        current &&
+        selectedReleaseGroup?.serviceReleases.some(
+          (release) => release.id === current,
+        )
+      ) {
+        return current;
+      }
+
+      return selectedReleaseGroup?.serviceReleases[0]?.id ?? null;
+    });
+  }, [selectedReleaseGroup]);
+
+  const selectedServiceRelease =
+    selectedReleaseGroup?.serviceReleases.find(
+      (release) => release.id === selectedServiceReleaseId,
+    ) ??
+    selectedReleaseGroup?.serviceReleases[0] ??
+    null;
+
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Play size={14} className="text-muted-foreground" />
+          <div>
+            <h2 className="text-xs font-semibold text-foreground">
+              Release groups
+            </h2>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {environment
+                ? `${environment.name} service release status`
+                : "Select an environment to inspect releases."}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {isLoading ? (
+            <CircleNotch size={14} className="animate-spin text-muted-foreground" />
+          ) : null}
+          {canDeploy && environment ? (
+            <button
+              type="button"
+              onClick={onCreate}
+              disabled={Boolean(busyAction)}
+              className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {busyAction === "create" ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : (
+                <Play size={13} weight="fill" />
+              )}
+              New release
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {error ? (
+        <div className="p-4">
+          <FormAlert message={error} />
+        </div>
+      ) : null}
+
+      {!environment ? (
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+          No environment is available for release groups.
+        </div>
+      ) : releaseGroups.length === 0 ? (
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+          No release groups yet.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 divide-y divide-border xl:grid-cols-[300px_1fr] xl:divide-x xl:divide-y-0">
+          <div className="max-h-[620px] overflow-auto">
+            {releaseGroups.map((releaseGroup) => (
+              <button
+                key={releaseGroup.id}
+                type="button"
+                onClick={() => setSelectedReleaseGroupId(releaseGroup.id)}
+                className={[
+                  "grid w-full grid-cols-[1fr_auto] gap-2 border-b border-border px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-secondary/40",
+                  selectedReleaseGroup?.id === releaseGroup.id
+                    ? "bg-secondary/70"
+                    : "",
+                ].join(" ")}
+              >
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-foreground">
+                      {shortId(releaseGroup.id)}
+                    </span>
+                    <ReleaseStatusBadge status={releaseGroup.status} />
+                  </span>
+                  <span className="mt-1 block text-[11px] text-muted-foreground">
+                    {releaseGroup.serviceReleases.length} services / updated{" "}
+                    {formatRelativeTime(releaseGroup.updatedAt)}
+                  </span>
+                </span>
+                {releaseGroup.status === "active" ? (
+                  <CheckCircle size={15} weight="fill" className="text-chart-2" />
+                ) : null}
+              </button>
+            ))}
+          </div>
+
+          {selectedReleaseGroup ? (
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-mono text-xs font-semibold text-foreground">
+                      {selectedReleaseGroup.id}
+                    </h3>
+                    <ReleaseStatusBadge status={selectedReleaseGroup.status} />
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Created {formatDateTime(selectedReleaseGroup.createdAt)}
+                    {selectedReleaseGroup.activatedAt
+                      ? ` / active ${formatDateTime(selectedReleaseGroup.activatedAt)}`
+                      : ""}
+                  </p>
+                </div>
+                {canDeploy ? (
+                  <ReleaseGroupActions
+                    busyAction={busyAction}
+                    releaseGroup={selectedReleaseGroup}
+                    onCancel={onCancel}
+                    onDiscard={onDiscard}
+                    onPromote={onPromote}
+                  />
+                ) : null}
+              </div>
+
+              {needsPartialPromotionWarning(selectedReleaseGroup) ? (
+                <div className="border-b border-border bg-destructive/5 px-4 py-3 text-xs text-destructive">
+                  This release has failed required or optional services. Manual
+                  promotion requires accepting the partial-release warning.
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-[360px_1fr] lg:divide-x lg:divide-y-0">
+                <div className="max-h-[520px] overflow-auto">
+                  {selectedReleaseGroup.serviceReleases.map((serviceRelease) => (
+                    <div
+                      key={serviceRelease.id}
+                      className={[
+                        "border-b border-border last:border-b-0",
+                        selectedServiceRelease?.id === serviceRelease.id
+                          ? "bg-secondary/50"
+                          : "",
+                      ].join(" ")}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedServiceReleaseId(serviceRelease.id)}
+                        className="w-full px-4 py-3 text-left transition-colors hover:bg-secondary/40"
+                      >
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {serviceRelease.serviceName}
+                          </span>
+                          <ServiceReleaseStatusBadge
+                            status={serviceRelease.status}
+                          />
+                        </span>
+                        <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
+                          {serviceRelease.commitSha
+                            ? shortSha(serviceRelease.commitSha)
+                            : "pending commit"}{" "}
+                          / {serviceRelease.isPublic ? "public" : "internal"} /{" "}
+                          {serviceRelease.requiredForPromotion
+                            ? "required"
+                            : "optional"}
+                        </span>
+                        {serviceRelease.error ? (
+                          <span className="mt-1 block truncate text-[11px] text-destructive">
+                            {serviceRelease.error}
+                          </span>
+                        ) : null}
+                      </button>
+                      {canDeploy ? (
+                        <div className="flex items-center gap-2 px-4 pb-3">
+                          {canRetryServiceRelease(serviceRelease) ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRetryService(
+                                  selectedReleaseGroup,
+                                  serviceRelease,
+                                )
+                              }
+                              disabled={Boolean(busyAction)}
+                              className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {busyAction === `retry:${serviceRelease.id}`
+                                ? "Retrying"
+                                : "Retry"}
+                            </button>
+                          ) : null}
+                          {canStopServiceRelease(serviceRelease) ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onStopService(selectedReleaseGroup, serviceRelease)
+                              }
+                              disabled={Boolean(busyAction)}
+                              className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {busyAction === `stop:${serviceRelease.id}`
+                                ? "Stopping"
+                                : "Stop"}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+
+                <ServiceReleaseLogViewer
+                  canViewLogs={canViewLogs}
+                  environmentId={environment.id}
+                  projectId={projectId}
+                  releaseGroupId={selectedReleaseGroup.id}
+                  serviceRelease={selectedServiceRelease}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReleaseGroupActions({
+  busyAction,
+  releaseGroup,
+  onCancel,
+  onDiscard,
+  onPromote,
+}: {
+  busyAction: string | null;
+  releaseGroup: ReleaseGroup;
+  onCancel: (releaseGroup: ReleaseGroup) => void;
+  onDiscard: (releaseGroup: ReleaseGroup) => void;
+  onPromote: (releaseGroup: ReleaseGroup) => void;
+}) {
+  const disabled = Boolean(busyAction);
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {canPromoteReleaseGroup(releaseGroup) ? (
+        <button
+          type="button"
+          onClick={() => onPromote(releaseGroup)}
+          disabled={disabled}
+          className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busyAction === `promote:${releaseGroup.id}` ? (
+            <CircleNotch size={13} className="animate-spin" />
+          ) : (
+            <CheckCircle size={13} weight="fill" />
+          )}
+          Promote
+        </button>
+      ) : null}
+      {canCancelReleaseGroup(releaseGroup) ? (
+        <button
+          type="button"
+          onClick={() => onCancel(releaseGroup)}
+          disabled={disabled}
+          className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <X size={13} />
+          Cancel
+        </button>
+      ) : null}
+      {canDiscardReleaseGroup(releaseGroup) ? (
+        <button
+          type="button"
+          onClick={() => onDiscard(releaseGroup)}
+          disabled={disabled}
+          className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-border px-3 text-xs text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Trash size={13} />
+          Discard
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ServiceReleaseLogViewer({
+  canViewLogs,
+  environmentId,
+  projectId,
+  releaseGroupId,
+  serviceRelease,
+}: {
+  canViewLogs: boolean;
+  environmentId: string;
+  projectId: string;
+  releaseGroupId: string;
+  serviceRelease: ServiceRelease | null;
+}) {
+  const logRef = useRef<HTMLPreElement>(null);
+  const [logsResponse, setLogsResponse] =
+    useState<ServiceReleaseLogsResponse | null>(null);
+  const [streamedChunks, setStreamedChunks] = useState<Record<string, string>>(
+    {},
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const subscriptionIds = useMemo(
+    () => (canViewLogs && serviceRelease ? [serviceRelease.id] : []),
+    [canViewLogs, serviceRelease?.id],
+  );
+
+  useServiceReleaseLogs(subscriptionIds, (serviceReleaseId, chunk) => {
+    setStreamedChunks((prev) => ({
+      ...prev,
+      [serviceReleaseId]: (prev[serviceReleaseId] ?? "") + chunk,
+    }));
+    requestAnimationFrame(() => {
+      if (logRef.current) {
+        logRef.current.scrollTop = logRef.current.scrollHeight;
+      }
+    });
+  });
+
+  useEffect(() => {
+    if (!canViewLogs || !serviceRelease) {
+      setLogsResponse(null);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+
+    apiFetch<ServiceReleaseLogsResponse>(
+      `/projects/${projectId}/environments/${environmentId}/release-groups/${releaseGroupId}/service-releases/${serviceRelease.id}/logs`,
+    )
+      .then((logs) => {
+        if (!cancelled) {
+          setLogsResponse(logs);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(errorMessage(err, "Unable to load service logs."));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    canViewLogs,
+    environmentId,
+    projectId,
+    releaseGroupId,
+    serviceRelease?.id,
+  ]);
+
+  if (!serviceRelease) {
+    return (
+      <div className="flex min-h-80 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+        Select a service release to inspect logs.
+      </div>
+    );
+  }
+
+  if (!canViewLogs) {
+    return (
+      <div className="flex min-h-80 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+        You do not have permission to view service release logs.
+      </div>
+    );
+  }
+
+  const streamed = streamedChunks[serviceRelease.id] ?? "";
+  const baseLogs = logsResponse?.logs ?? serviceRelease.logs ?? "";
+  const displayLogs = baseLogs + streamed;
+  const logsPrunedAt = logsResponse?.logsPrunedAt ?? serviceRelease.logsPrunedAt;
+
+  return (
+    <div className="min-w-0">
+      <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Terminal size={14} className="text-muted-foreground" />
+            <h3 className="truncate text-xs font-semibold text-foreground">
+              {serviceRelease.serviceName} logs
+            </h3>
+          </div>
+          <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+            {shortId(serviceRelease.id)}
+          </p>
+        </div>
+        {isLoading ? (
+          <CircleNotch size={14} className="animate-spin text-muted-foreground" />
+        ) : null}
+      </header>
+
+      {error ? (
+        <div className="p-4">
+          <FormAlert message={error} />
+        </div>
+      ) : displayLogs ? (
+        <pre
+          ref={logRef}
+          className="max-h-[460px] min-h-80 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400"
+        >
+          {displayLogs}
+        </pre>
+      ) : logsPrunedAt ? (
+        <div className="flex min-h-80 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+          Logs were pruned by retention policy.
+        </div>
+      ) : (
+        <div className="flex min-h-80 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+          No logs yet.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReleaseStatusBadge({ status }: { status: ReleaseGroupStatus }) {
+  return (
+    <span
+      className={[
+        "inline-flex rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase",
+        statusTone(status),
+      ].join(" ")}
+    >
+      {releaseGroupStatusLabel(status)}
+    </span>
+  );
+}
+
+function ServiceReleaseStatusBadge({
+  status,
+}: {
+  status: ServiceReleaseStatus;
+}) {
+  return (
+    <span
+      className={[
+        "inline-flex rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase",
+        statusTone(status),
+      ].join(" ")}
+    >
+      {serviceReleaseStatusLabel(status)}
+    </span>
+  );
+}
+
+function statusTone(status: ReleaseGroupStatus | ServiceReleaseStatus): string {
+  if (["active", "healthy", "running"].includes(status)) {
+    return "border-chart-2/30 bg-chart-2/10 text-chart-2";
+  }
+
+  if (
+    ["failed", "partial_failed", "build_failed", "stopped"].includes(status)
+  ) {
+    return "border-destructive/30 bg-destructive/10 text-destructive";
+  }
+
+  if (["partially_healthy", "superseded", "discarded"].includes(status)) {
+    return "border-yellow-500/30 bg-yellow-500/10 text-yellow-600";
+  }
+
+  return "border-primary/30 bg-primary/10 text-primary";
+}
+
+function releaseGroupStatusLabel(status: ReleaseGroupStatus): string {
+  return status.replaceAll("_", " ");
+}
+
+function serviceReleaseStatusLabel(status: ServiceReleaseStatus): string {
+  return status.replaceAll("_", " ");
+}
+
+function canPromoteReleaseGroup(releaseGroup: ReleaseGroup): boolean {
+  return ["healthy", "partially_healthy", "partial_failed", "failed"].includes(
+    releaseGroup.status,
+  );
+}
+
+function canDiscardReleaseGroup(releaseGroup: ReleaseGroup): boolean {
+  return !["active", "discarded", "superseded"].includes(releaseGroup.status);
+}
+
+function canCancelReleaseGroup(releaseGroup: ReleaseGroup): boolean {
+  return ["queued", "building", "deploying"].includes(releaseGroup.status);
+}
+
+function canRetryServiceRelease(serviceRelease: ServiceRelease): boolean {
+  return ["build_failed", "failed"].includes(serviceRelease.status);
+}
+
+function canStopServiceRelease(serviceRelease: ServiceRelease): boolean {
+  return ["queued", "building", "deploying", "health_checking"].includes(
+    serviceRelease.status,
+  );
+}
+
+function needsPartialPromotionWarning(releaseGroup: ReleaseGroup): boolean {
+  return (
+    ["partially_healthy", "partial_failed", "failed"].includes(
+      releaseGroup.status,
+    ) ||
+    releaseGroup.serviceReleases.some(
+      (serviceRelease) =>
+        serviceRelease.requiredForPromotion &&
+        ["build_failed", "failed", "stopped"].includes(serviceRelease.status),
+    )
   );
 }
 
@@ -1412,7 +2470,10 @@ function DeploymentLogs({ deployment }: { deployment: Deployment | null }) {
         ref={logRef}
         className="max-h-[460px] min-h-64 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400"
       >
-        {displayLogs || "No logs yet."}
+        {displayLogs ||
+          (deployment?.logsPrunedAt
+            ? "Logs were pruned by retention policy."
+            : "No logs yet.")}
       </pre>
     </section>
   );
@@ -1480,6 +2541,105 @@ function RuntimePanel({
         <Field label="Image" value={deployment?.imageTag ?? "Pending"} />
       </div>
     </section>
+  );
+}
+
+function PartialPromotionDialog({
+  isSubmitting,
+  releaseGroup,
+  onClose,
+  onConfirm,
+}: {
+  isSubmitting: boolean;
+  releaseGroup: ReleaseGroup;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const failedRequiredServices = releaseGroup.serviceReleases.filter(
+    (serviceRelease) =>
+      serviceRelease.requiredForPromotion &&
+      ["build_failed", "failed", "stopped"].includes(serviceRelease.status),
+  );
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-background/80 px-4 py-10 backdrop-blur-sm">
+      <div className="flex w-full max-w-lg flex-col gap-5 rounded-md border border-border bg-background p-5 shadow-xl">
+        <header className="flex items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-destructive">
+              <WarningCircle size={16} weight="fill" />
+              <h2 className="text-base font-semibold">
+                Promote partial release
+              </h2>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              This release is not fully healthy. Promoting it can route traffic
+              to an incomplete version of the project.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex size-8 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            aria-label="Close"
+          >
+            <X size={14} />
+          </button>
+        </header>
+
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3">
+          <p className="font-mono text-[11px] text-destructive">
+            {shortId(releaseGroup.id)} / {releaseGroupStatusLabel(releaseGroup.status)}
+          </p>
+          {failedRequiredServices.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-xs text-destructive">
+              {failedRequiredServices.map((serviceRelease) => (
+                <li key={serviceRelease.id}>
+                  {serviceRelease.serviceName}:{" "}
+                  {serviceReleaseStatusLabel(serviceRelease.status)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Some optional services are not healthy.
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isSubmitting}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-destructive px-4 text-sm font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isSubmitting ? (
+              <CircleNotch size={14} className="animate-spin" />
+            ) : null}
+            Promote anyway
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
