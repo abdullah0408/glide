@@ -170,6 +170,61 @@ type ServiceReleaseLogsResponse = {
   logsPrunedAt: string | null;
 };
 
+type ProjectRouteKind = "primary" | "custom" | "preview" | "dashboard";
+type ProjectRouteTargetType = "service_release" | "static_response";
+
+type ProjectRoute = {
+  id: string;
+  projectId: string | null;
+  environmentId: string | null;
+  projectServiceId: string | null;
+  serviceReleaseId: string | null;
+  hostname: string;
+  kind: ProjectRouteKind;
+  targetType: ProjectRouteTargetType;
+  targetHost: string | null;
+  targetPort: number | null;
+  staticResponse: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type MarketplaceResourceKind =
+  | "postgres"
+  | "mysql"
+  | "redis"
+  | "mongo"
+  | "minio"
+  | "custom";
+
+type MarketplaceResource = {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  kind: MarketplaceResourceKind;
+  name: string;
+  status: string;
+  internalHost: string | null;
+  internalPort: number | null;
+  config: string;
+  backupEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type BackupPolicy = {
+  id: string;
+  resourceId: string;
+  targetId: string | null;
+  schedule: string;
+  timezone: string;
+  retentionCount: number;
+  retentionDays: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type DeploymentTimelineStepId =
   | "queued"
   | "cloning"
@@ -226,6 +281,11 @@ export function ProjectDetailPage() {
     string | null
   >(null);
   const [releaseGroups, setReleaseGroups] = useState<ReleaseGroup[]>([]);
+  const [routes, setRoutes] = useState<ProjectRoute[]>([]);
+  const [resources, setResources] = useState<MarketplaceResource[]>([]);
+  const [backupPoliciesByResourceId, setBackupPoliciesByResourceId] = useState<
+    Record<string, BackupPolicy[]>
+  >({});
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [serverNodes, setServerNodes] = useState<ServerNode[]>([]);
   const [manualBuildServerId, setManualBuildServerId] = useState("");
@@ -238,8 +298,13 @@ export function ProjectDetailPage() {
   const [releaseGroupError, setReleaseGroupError] = useState<string | null>(
     null,
   );
+  const [environmentAssetsError, setEnvironmentAssetsError] = useState<
+    string | null
+  >(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isReleaseGroupLoading, setIsReleaseGroupLoading] = useState(false);
+  const [isEnvironmentAssetsLoading, setIsEnvironmentAssetsLoading] =
+    useState(false);
   const [isDeploying, setIsDeploying] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [busyDeploymentId, setBusyDeploymentId] = useState<string | null>(null);
@@ -253,6 +318,12 @@ export function ProjectDetailPage() {
   const canEditProject = hasPermission("projects:edit");
   const canDeleteProject = hasPermission("projects:delete");
   const canViewLogs = hasPermission("logs:view");
+  const canViewMarketplace = hasPermission("marketplace:view");
+  const canInstallMarketplace = hasPermission("marketplace:install");
+  const canCreateRoutes =
+    canEditProject && hasPermission("domains:create");
+  const canDeleteRoutes =
+    canEditProject && hasPermission("domains:delete");
 
   const loadData = useCallback(async () => {
     if (!id) {
@@ -298,6 +369,9 @@ export function ProjectDetailPage() {
       setEnvironments([]);
       setServices([]);
       setReleaseGroups([]);
+      setRoutes([]);
+      setResources([]);
+      setBackupPoliciesByResourceId({});
       setSelectedEnvironmentId(null);
     } finally {
       setIsLoading(false);
@@ -329,6 +403,61 @@ export function ProjectDetailPage() {
       setIsReleaseGroupLoading(false);
     }
   }, [id, selectedEnvironmentId]);
+
+  const loadEnvironmentAssets = useCallback(async () => {
+    if (!id || !selectedEnvironmentId) {
+      setRoutes([]);
+      setResources([]);
+      setBackupPoliciesByResourceId({});
+      setEnvironmentAssetsError(null);
+      setIsEnvironmentAssetsLoading(false);
+      return;
+    }
+
+    setIsEnvironmentAssetsLoading(true);
+
+    try {
+      const [nextRoutes, nextResources] = await Promise.all([
+        apiFetch<ProjectRoute[]>(
+          `/projects/${id}/environments/${selectedEnvironmentId}/routes`,
+        ),
+        canViewMarketplace
+          ? apiFetch<MarketplaceResource[]>(
+              `/projects/${id}/environments/${selectedEnvironmentId}/resources`,
+            )
+          : Promise.resolve([]),
+      ]);
+
+      const policyEntries = canViewMarketplace
+        ? await Promise.all(
+            nextResources.map(async (resource) => {
+              try {
+                const policies = await apiFetch<BackupPolicy[]>(
+                  `/projects/${id}/environments/${selectedEnvironmentId}/resources/${resource.id}/backup-policies`,
+                );
+                return [resource.id, policies] as const;
+              } catch {
+                return [resource.id, []] as const;
+              }
+            }),
+          )
+        : [];
+
+      setRoutes(nextRoutes);
+      setResources(nextResources);
+      setBackupPoliciesByResourceId(Object.fromEntries(policyEntries));
+      setEnvironmentAssetsError(null);
+    } catch (err) {
+      setEnvironmentAssetsError(
+        errorMessage(err, "Unable to load environment routes and resources."),
+      );
+      setRoutes([]);
+      setResources([]);
+      setBackupPoliciesByResourceId({});
+    } finally {
+      setIsEnvironmentAssetsLoading(false);
+    }
+  }, [canViewMarketplace, id, selectedEnvironmentId]);
 
   const loadAnalytics = useCallback(async () => {
     if (!id) {
@@ -377,6 +506,15 @@ export function ProjectDetailPage() {
     );
     return () => window.clearInterval(intervalId);
   }, [loadReleaseGroups]);
+
+  useEffect(() => {
+    void loadEnvironmentAssets();
+    const intervalId = window.setInterval(
+      () => void loadEnvironmentAssets(),
+      POLL_INTERVAL_MS * 2,
+    );
+    return () => window.clearInterval(intervalId);
+  }, [loadEnvironmentAssets]);
 
   useEffect(() => {
     if (!canDeployProject && !canEditProject) {
@@ -757,6 +895,22 @@ export function ProjectDetailPage() {
             onStopService={(releaseGroup, serviceRelease) =>
               void mutateServiceRelease(releaseGroup, serviceRelease, "stop")
             }
+          />
+          <EnvironmentAssetsPanel
+            backupPoliciesByResourceId={backupPoliciesByResourceId}
+            canCreateRoutes={canCreateRoutes}
+            canDeleteRoutes={canDeleteRoutes}
+            canInstallMarketplace={canInstallMarketplace}
+            canViewMarketplace={canViewMarketplace}
+            environment={selectedEnvironment}
+            error={environmentAssetsError}
+            isLoading={isEnvironmentAssetsLoading}
+            projectId={project.id}
+            releaseGroups={releaseGroups}
+            resources={resources}
+            routes={routes}
+            services={services}
+            onReload={() => void loadEnvironmentAssets()}
           />
           {canViewLogs ? (
             <>
@@ -2154,6 +2308,969 @@ function needsPartialPromotionWarning(releaseGroup: ReleaseGroup): boolean {
         ["build_failed", "failed", "stopped"].includes(serviceRelease.status),
     )
   );
+}
+
+function EnvironmentAssetsPanel({
+  backupPoliciesByResourceId,
+  canCreateRoutes,
+  canDeleteRoutes,
+  canInstallMarketplace,
+  canViewMarketplace,
+  environment,
+  error,
+  isLoading,
+  projectId,
+  releaseGroups,
+  resources,
+  routes,
+  services,
+  onReload,
+}: {
+  backupPoliciesByResourceId: Record<string, BackupPolicy[]>;
+  canCreateRoutes: boolean;
+  canDeleteRoutes: boolean;
+  canInstallMarketplace: boolean;
+  canViewMarketplace: boolean;
+  environment: ProjectEnvironment | null;
+  error: string | null;
+  isLoading: boolean;
+  projectId: string;
+  releaseGroups: ReleaseGroup[];
+  resources: MarketplaceResource[];
+  routes: ProjectRoute[];
+  services: ProjectService[];
+  onReload: () => void;
+}) {
+  return (
+    <section className="overflow-hidden rounded-md border border-border bg-background">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Globe size={14} className="text-muted-foreground" />
+          <div>
+            <h2 className="text-xs font-semibold text-foreground">
+              Routes and resources
+            </h2>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {environment
+                ? `${environment.name} domains, service targets, and stateful resources`
+                : "Select an environment to manage routes and resources."}
+            </p>
+          </div>
+        </div>
+        {isLoading ? (
+          <CircleNotch size={14} className="animate-spin text-muted-foreground" />
+        ) : null}
+      </header>
+
+      {error ? (
+        <div className="p-4">
+          <FormAlert message={error} />
+        </div>
+      ) : null}
+
+      {!environment ? (
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+          No environment is available for routes or resources.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 divide-y divide-border xl:grid-cols-2 xl:divide-x xl:divide-y-0">
+          <RoutesPanel
+            canCreate={canCreateRoutes}
+            canDelete={canDeleteRoutes}
+            environment={environment}
+            projectId={projectId}
+            releaseGroups={releaseGroups}
+            routes={routes}
+            services={services}
+            onReload={onReload}
+          />
+          <ResourcesPanel
+            backupPoliciesByResourceId={backupPoliciesByResourceId}
+            canInstall={canInstallMarketplace}
+            canViewMarketplace={canViewMarketplace}
+            environment={environment}
+            projectId={projectId}
+            resources={resources}
+            onReload={onReload}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+type RouteFormState = {
+  hostname: string;
+  kind: ProjectRouteKind;
+  targetType: ProjectRouteTargetType;
+  projectServiceId: string;
+  serviceReleaseId: string;
+  targetHost: string;
+  targetPort: string;
+  staticResponse: string;
+};
+
+function routeFormState(services: ProjectService[]): RouteFormState {
+  return {
+    hostname: "",
+    kind: "custom",
+    targetType: "service_release",
+    projectServiceId: services.find((service) => service.isPublic)?.id ?? "",
+    serviceReleaseId: "",
+    targetHost: "",
+    targetPort: "",
+    staticResponse: "",
+  };
+}
+
+function RoutesPanel({
+  canCreate,
+  canDelete,
+  environment,
+  projectId,
+  releaseGroups,
+  routes,
+  services,
+  onReload,
+}: {
+  canCreate: boolean;
+  canDelete: boolean;
+  environment: ProjectEnvironment;
+  projectId: string;
+  releaseGroups: ReleaseGroup[];
+  routes: ProjectRoute[];
+  services: ProjectService[];
+  onReload: () => void;
+}) {
+  const [form, setForm] = useState<RouteFormState>(() =>
+    routeFormState(services),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [busyRouteId, setBusyRouteId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    setForm((current) => ({
+      ...current,
+      projectServiceId:
+        current.projectServiceId ||
+        services.find((service) => service.isPublic)?.id ||
+        services[0]?.id ||
+        "",
+    }));
+  }, [services]);
+
+  const serviceReleaseOptions = useMemo(
+    () =>
+      releaseGroups.flatMap((releaseGroup) =>
+        releaseGroup.serviceReleases.map((serviceRelease) => ({
+          releaseGroup,
+          serviceRelease,
+        })),
+      ),
+    [releaseGroups],
+  );
+
+  function updateField<K extends keyof RouteFormState>(
+    field: K,
+    value: RouteFormState[K],
+  ) {
+    setForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  async function createRoute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canCreate || isSubmitting) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError(null);
+
+    try {
+      await apiFetch<ProjectRoute>(
+        `/projects/${projectId}/environments/${environment.id}/routes`,
+        {
+          method: "POST",
+          body: JSON.stringify(routePayload(form)),
+        },
+      );
+      setForm(routeFormState(services));
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to create route."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function deleteRoute(route: ProjectRoute) {
+    if (!canDelete || busyRouteId) {
+      return;
+    }
+
+    if (!window.confirm(`Delete route "${route.hostname}"?`)) {
+      return;
+    }
+
+    setBusyRouteId(route.id);
+    setError(null);
+
+    try {
+      await apiFetch<ProjectRoute>(
+        `/projects/${projectId}/environments/${environment.id}/routes/${route.id}`,
+        { method: "DELETE" },
+      );
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete route."));
+    } finally {
+      setBusyRouteId(null);
+    }
+  }
+
+  return (
+    <div className="min-w-0 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-xs font-semibold text-foreground">Routes</h3>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {routes.length} hosts
+        </span>
+      </div>
+
+      {routes.length === 0 ? (
+        <div className="mt-3 rounded-md border border-border px-3 py-6 text-center text-sm text-muted-foreground">
+          No environment routes.
+        </div>
+      ) : (
+        <div className="mt-3 overflow-hidden rounded-md border border-border">
+          {routes.map((route) => (
+            <div
+              key={route.id}
+              className="grid grid-cols-[1fr_auto] gap-3 border-b border-border px-3 py-2 last:border-b-0"
+            >
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <p className="truncate font-mono text-xs font-medium text-foreground">
+                    {route.hostname}
+                  </p>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    {route.kind}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                  {routeTargetLabel(route, services, releaseGroups)}
+                </p>
+              </div>
+              {canDelete ? (
+                <button
+                  type="button"
+                  onClick={() => void deleteRoute(route)}
+                  disabled={Boolean(busyRouteId)}
+                  className="self-center rounded-md border border-border p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  aria-label={`Delete ${route.hostname}`}
+                >
+                  {busyRouteId === route.id ? (
+                    <CircleNotch size={13} className="animate-spin" />
+                  ) : (
+                    <Trash size={13} />
+                  )}
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {canCreate ? (
+        <form onSubmit={createRoute} className="mt-4 border-t border-border pt-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <FormField
+              label="Hostname"
+              value={form.hostname}
+              onChange={(event) => updateField("hostname", event.target.value)}
+              placeholder="app.example.com"
+              required
+            />
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground">Kind</span>
+              <select
+                value={form.kind}
+                onChange={(event) =>
+                  updateField("kind", event.target.value as ProjectRouteKind)
+                }
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+              >
+                <option value="custom">Custom</option>
+                <option value="preview">Preview</option>
+                <option value="dashboard">Dashboard</option>
+                <option value="primary">Primary</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground">Target</span>
+              <select
+                value={form.targetType}
+                onChange={(event) =>
+                  updateField(
+                    "targetType",
+                    event.target.value as ProjectRouteTargetType,
+                  )
+                }
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+              >
+                <option value="service_release">Service release</option>
+                <option value="static_response">Static response</option>
+              </select>
+            </label>
+
+            {form.targetType === "service_release" ? (
+              <>
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="text-xs font-medium text-foreground">
+                    Service
+                  </span>
+                  <select
+                    value={form.projectServiceId}
+                    onChange={(event) =>
+                      updateField("projectServiceId", event.target.value)
+                    }
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                  >
+                    <option value="">Select service</option>
+                    {services.map((service) => (
+                      <option key={service.id} value={service.id}>
+                        {service.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm md:col-span-2">
+                  <span className="text-xs font-medium text-foreground">
+                    Specific release
+                  </span>
+                  <select
+                    value={form.serviceReleaseId}
+                    onChange={(event) =>
+                      updateField("serviceReleaseId", event.target.value)
+                    }
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                  >
+                    <option value="">Use service target</option>
+                    {serviceReleaseOptions.map(({ releaseGroup, serviceRelease }) => (
+                      <option key={serviceRelease.id} value={serviceRelease.id}>
+                        {serviceRelease.serviceName} / {shortId(releaseGroup.id)} /{" "}
+                        {serviceReleaseStatusLabel(serviceRelease.status)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            ) : (
+              <>
+                <FormField
+                  label="Target host"
+                  value={form.targetHost}
+                  onChange={(event) =>
+                    updateField("targetHost", event.target.value)
+                  }
+                  placeholder="127.0.0.1"
+                />
+                <FormField
+                  label="Target port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={form.targetPort}
+                  onChange={(event) =>
+                    updateField("targetPort", event.target.value)
+                  }
+                />
+                <label className="flex flex-col gap-1 text-sm md:col-span-2">
+                  <span className="text-xs font-medium text-foreground">
+                    Static response
+                  </span>
+                  <textarea
+                    value={form.staticResponse}
+                    onChange={(event) =>
+                      updateField("staticResponse", event.target.value)
+                    }
+                    rows={3}
+                    className="rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                  />
+                </label>
+              </>
+            )}
+          </div>
+
+          {error ? <FormAlert message={error} /> : null}
+
+          <div className="mt-3 flex justify-end">
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : null}
+              Add route
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+function routePayload(form: RouteFormState): Record<string, unknown> {
+  if (form.targetType === "static_response") {
+    return {
+      hostname: form.hostname.trim(),
+      kind: form.kind,
+      targetType: form.targetType,
+      projectServiceId: null,
+      serviceReleaseId: null,
+      targetHost: form.targetHost.trim() || null,
+      targetPort: form.targetPort ? Number(form.targetPort) : null,
+      staticResponse: form.staticResponse.trim() || null,
+    };
+  }
+
+  return {
+    hostname: form.hostname.trim(),
+    kind: form.kind,
+    targetType: form.targetType,
+    projectServiceId: form.projectServiceId || null,
+    serviceReleaseId: form.serviceReleaseId || null,
+    targetHost: null,
+    targetPort: null,
+    staticResponse: null,
+  };
+}
+
+function routeTargetLabel(
+  route: ProjectRoute,
+  services: ProjectService[],
+  releaseGroups: ReleaseGroup[],
+): string {
+  if (route.targetType === "static_response") {
+    if (route.targetHost) {
+      return `static proxy ${route.targetHost}${
+        route.targetPort ? `:${route.targetPort}` : ""
+      }`;
+    }
+
+    return "static response";
+  }
+
+  if (route.serviceReleaseId) {
+    const serviceRelease = releaseGroups
+      .flatMap((releaseGroup) => releaseGroup.serviceReleases)
+      .find((release) => release.id === route.serviceReleaseId);
+
+    if (serviceRelease) {
+      return `${serviceRelease.serviceName} / ${shortId(serviceRelease.id)} / ${serviceReleaseStatusLabel(serviceRelease.status)}`;
+    }
+  }
+
+  const service = services.find(
+    (item) => item.id === route.projectServiceId,
+  );
+  return service ? `${service.name} service target` : "service target";
+}
+
+type ResourceFormState = {
+  kind: MarketplaceResourceKind;
+  name: string;
+  internalHost: string;
+  internalPort: string;
+  config: string;
+  backupEnabled: boolean;
+};
+
+function resourceFormState(): ResourceFormState {
+  return {
+    kind: "postgres",
+    name: "",
+    internalHost: "",
+    internalPort: "",
+    config: "{}",
+    backupEnabled: true,
+  };
+}
+
+type BackupPolicyFormState = {
+  resourceId: string;
+  schedule: string;
+  timezone: string;
+  retentionCount: string;
+  retentionDays: string;
+};
+
+function backupPolicyFormState(resourceId = ""): BackupPolicyFormState {
+  return {
+    resourceId,
+    schedule: "0 2 * * *",
+    timezone: "UTC",
+    retentionCount: "7",
+    retentionDays: "30",
+  };
+}
+
+function ResourcesPanel({
+  backupPoliciesByResourceId,
+  canInstall,
+  canViewMarketplace,
+  environment,
+  projectId,
+  resources,
+  onReload,
+}: {
+  backupPoliciesByResourceId: Record<string, BackupPolicy[]>;
+  canInstall: boolean;
+  canViewMarketplace: boolean;
+  environment: ProjectEnvironment;
+  projectId: string;
+  resources: MarketplaceResource[];
+  onReload: () => void;
+}) {
+  const [resourceForm, setResourceForm] = useState<ResourceFormState>(() =>
+    resourceFormState(),
+  );
+  const [policyForm, setPolicyForm] = useState<BackupPolicyFormState>(() =>
+    backupPolicyFormState(),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [busyResourceId, setBusyResourceId] = useState<string | null>(null);
+  const [busyPolicyId, setBusyPolicyId] = useState<string | null>(null);
+  const [isResourceSubmitting, setIsResourceSubmitting] = useState(false);
+  const [isPolicySubmitting, setIsPolicySubmitting] = useState(false);
+
+  useEffect(() => {
+    setPolicyForm((current) => ({
+      ...current,
+      resourceId:
+        current.resourceId && resources.some((item) => item.id === current.resourceId)
+          ? current.resourceId
+          : resources[0]?.id ?? "",
+    }));
+  }, [resources]);
+
+  function updateResourceField<K extends keyof ResourceFormState>(
+    field: K,
+    value: ResourceFormState[K],
+  ) {
+    setResourceForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function updatePolicyField<K extends keyof BackupPolicyFormState>(
+    field: K,
+    value: BackupPolicyFormState[K],
+  ) {
+    setPolicyForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function createResource(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canInstall || isResourceSubmitting) {
+      return;
+    }
+
+    setIsResourceSubmitting(true);
+    setError(null);
+
+    try {
+      await apiFetch<MarketplaceResource>(
+        `/projects/${projectId}/environments/${environment.id}/resources`,
+        {
+          method: "POST",
+          body: JSON.stringify(resourcePayload(resourceForm)),
+        },
+      );
+      setResourceForm(resourceFormState());
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to create resource."));
+    } finally {
+      setIsResourceSubmitting(false);
+    }
+  }
+
+  async function deleteResource(resource: MarketplaceResource) {
+    if (!canInstall || busyResourceId) {
+      return;
+    }
+
+    if (!window.confirm(`Delete resource "${resource.name}"?`)) {
+      return;
+    }
+
+    setBusyResourceId(resource.id);
+    setError(null);
+
+    try {
+      await apiFetch<MarketplaceResource>(
+        `/projects/${projectId}/environments/${environment.id}/resources/${resource.id}`,
+        { method: "DELETE" },
+      );
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete resource."));
+    } finally {
+      setBusyResourceId(null);
+    }
+  }
+
+  async function createBackupPolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canInstall || isPolicySubmitting || !policyForm.resourceId) {
+      return;
+    }
+
+    setIsPolicySubmitting(true);
+    setError(null);
+
+    try {
+      await apiFetch<BackupPolicy>(
+        `/projects/${projectId}/environments/${environment.id}/resources/${policyForm.resourceId}/backup-policies`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            targetId: null,
+            schedule: policyForm.schedule.trim(),
+            timezone: policyForm.timezone.trim() || "UTC",
+            retentionCount: Number(policyForm.retentionCount),
+            retentionDays: Number(policyForm.retentionDays),
+            enabled: true,
+          }),
+        },
+      );
+      setPolicyForm(backupPolicyFormState(policyForm.resourceId));
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to create backup policy."));
+    } finally {
+      setIsPolicySubmitting(false);
+    }
+  }
+
+  async function runBackupPolicy(
+    resource: MarketplaceResource,
+    policy: BackupPolicy,
+  ) {
+    if (!canInstall || busyPolicyId) {
+      return;
+    }
+
+    setBusyPolicyId(policy.id);
+    setError(null);
+
+    try {
+      await apiFetch(
+        `/projects/${projectId}/environments/${environment.id}/resources/${resource.id}/backup-policies/${policy.id}/run`,
+        { method: "POST" },
+      );
+      onReload();
+    } catch (err) {
+      setError(errorMessage(err, "Unable to run backup policy."));
+    } finally {
+      setBusyPolicyId(null);
+    }
+  }
+
+  if (!canViewMarketplace) {
+    return (
+      <div className="flex min-h-80 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+        You do not have permission to view marketplace resources.
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-xs font-semibold text-foreground">Resources</h3>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {resources.length} resources
+        </span>
+      </div>
+
+      {resources.length === 0 ? (
+        <div className="mt-3 rounded-md border border-border px-3 py-6 text-center text-sm text-muted-foreground">
+          No environment resources.
+        </div>
+      ) : (
+        <div className="mt-3 overflow-hidden rounded-md border border-border">
+          {resources.map((resource) => (
+            <div
+              key={resource.id}
+              className="border-b border-border px-3 py-3 last:border-b-0"
+            >
+              <div className="grid grid-cols-[1fr_auto] gap-3">
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p className="truncate text-xs font-medium text-foreground">
+                      {resource.name}
+                    </p>
+                    <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {resource.kind}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                    {resource.internalHost ?? "no internal host"}
+                    {resource.internalPort ? `:${resource.internalPort}` : ""}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {resource.status} / backups{" "}
+                    {resource.backupEnabled ? "enabled" : "disabled"}
+                  </p>
+                </div>
+                {canInstall ? (
+                  <button
+                    type="button"
+                    onClick={() => void deleteResource(resource)}
+                    disabled={Boolean(busyResourceId)}
+                    className="self-start rounded-md border border-border p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                    aria-label={`Delete ${resource.name}`}
+                  >
+                    {busyResourceId === resource.id ? (
+                      <CircleNotch size={13} className="animate-spin" />
+                    ) : (
+                      <Trash size={13} />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="mt-3 rounded-md border border-border bg-secondary/20">
+                {(backupPoliciesByResourceId[resource.id] ?? []).length > 0 ? (
+                  (backupPoliciesByResourceId[resource.id] ?? []).map((policy) => (
+                    <div
+                      key={policy.id}
+                      className="grid grid-cols-[1fr_auto] gap-3 border-b border-border px-3 py-2 last:border-b-0"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-[11px] text-foreground">
+                          {policy.schedule} / {policy.timezone}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          keep {policy.retentionCount} backups /{" "}
+                          {policy.retentionDays} days /{" "}
+                          {policy.enabled ? "enabled" : "paused"}
+                        </p>
+                      </div>
+                      {canInstall ? (
+                        <button
+                          type="button"
+                          onClick={() => void runBackupPolicy(resource, policy)}
+                          disabled={Boolean(busyPolicyId)}
+                          className="self-center rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {busyPolicyId === policy.id ? "Running" : "Run"}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+                ) : (
+                  <p className="px-3 py-2 text-[11px] text-muted-foreground">
+                    No backup policies.
+                  </p>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {error ? <FormAlert message={error} /> : null}
+
+      {canInstall ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-border pt-4 lg:grid-cols-2">
+          <form onSubmit={createResource} className="flex flex-col gap-3">
+            <h4 className="text-xs font-semibold text-foreground">
+              Add resource
+            </h4>
+            <div className="grid grid-cols-1 gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground">Kind</span>
+                <select
+                  value={resourceForm.kind}
+                  onChange={(event) =>
+                    updateResourceField(
+                      "kind",
+                      event.target.value as MarketplaceResourceKind,
+                    )
+                  }
+                  className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                >
+                  <option value="postgres">Postgres</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="redis">Redis</option>
+                  <option value="mongo">Mongo</option>
+                  <option value="minio">MinIO</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <FormField
+                label="Name"
+                value={resourceForm.name}
+                onChange={(event) =>
+                  updateResourceField("name", event.target.value)
+                }
+                required
+              />
+              <FormField
+                label="Internal host"
+                value={resourceForm.internalHost}
+                onChange={(event) =>
+                  updateResourceField("internalHost", event.target.value)
+                }
+                placeholder="postgres.internal"
+              />
+              <FormField
+                label="Internal port"
+                type="number"
+                min={1}
+                max={65535}
+                value={resourceForm.internalPort}
+                onChange={(event) =>
+                  updateResourceField("internalPort", event.target.value)
+                }
+              />
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={resourceForm.backupEnabled}
+                  onChange={(event) =>
+                    updateResourceField("backupEnabled", event.target.checked)
+                  }
+                  className="size-4 rounded border-input"
+                />
+                Backups enabled
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-xs font-medium text-foreground">
+                  Config JSON
+                </span>
+                <textarea
+                  value={resourceForm.config}
+                  onChange={(event) =>
+                    updateResourceField("config", event.target.value)
+                  }
+                  rows={4}
+                  className="font-mono rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                />
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={isResourceSubmitting}
+              className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isResourceSubmitting ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : null}
+              Add resource
+            </button>
+          </form>
+
+          <form onSubmit={createBackupPolicy} className="flex flex-col gap-3">
+            <h4 className="text-xs font-semibold text-foreground">
+              Add backup policy
+            </h4>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-xs font-medium text-foreground">
+                Resource
+              </span>
+              <select
+                value={policyForm.resourceId}
+                onChange={(event) =>
+                  updatePolicyField("resourceId", event.target.value)
+                }
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+              >
+                <option value="">Select resource</option>
+                {resources.map((resource) => (
+                  <option key={resource.id} value={resource.id}>
+                    {resource.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <FormField
+              label="Schedule"
+              value={policyForm.schedule}
+              onChange={(event) =>
+                updatePolicyField("schedule", event.target.value)
+              }
+              required
+            />
+            <FormField
+              label="Timezone"
+              value={policyForm.timezone}
+              onChange={(event) =>
+                updatePolicyField("timezone", event.target.value)
+              }
+              required
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <FormField
+                label="Retention count"
+                type="number"
+                min={1}
+                max={365}
+                value={policyForm.retentionCount}
+                onChange={(event) =>
+                  updatePolicyField("retentionCount", event.target.value)
+                }
+                required
+              />
+              <FormField
+                label="Retention days"
+                type="number"
+                min={1}
+                max={3650}
+                value={policyForm.retentionDays}
+                onChange={(event) =>
+                  updatePolicyField("retentionDays", event.target.value)
+                }
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isPolicySubmitting || !policyForm.resourceId}
+              className="inline-flex h-8 items-center justify-center gap-2 rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isPolicySubmitting ? (
+                <CircleNotch size={13} className="animate-spin" />
+              ) : null}
+              Add policy
+            </button>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function resourcePayload(form: ResourceFormState): Record<string, unknown> {
+  return {
+    kind: form.kind,
+    name: form.name.trim(),
+    status: "ready",
+    internalHost: form.internalHost.trim() || null,
+    internalPort: form.internalPort ? Number(form.internalPort) : null,
+    config: form.config.trim() || "{}",
+    backupEnabled: form.backupEnabled,
+  };
 }
 
 function projectWebhookUrl(projectId: string): string {
