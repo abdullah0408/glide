@@ -53,7 +53,10 @@ describe("create", () => {
 
 describe("findAll", () => {
   it("returns all server nodes", async () => {
-    mockQuery.mockResolvedValueOnce([makeServerRow(), makeServerRow({ id: "s2" })]);
+    mockQuery.mockResolvedValueOnce([
+      makeServerRow(),
+      makeServerRow({ id: "s2" }),
+    ]);
 
     const result = await serverNodeRepository.findAll();
 
@@ -61,15 +64,24 @@ describe("findAll", () => {
   });
 
   it("parses capabilities from JSON string", async () => {
-    mockQuery.mockResolvedValueOnce([makeServerRow({ capabilities: '["caddy"]' })]);
+    mockQuery.mockResolvedValueOnce([
+      makeServerRow({ capabilities: '["caddy","registry","backup","swarm"]' }),
+    ]);
 
     const result = await serverNodeRepository.findAll();
 
-    expect(result[0].capabilities).toEqual(["caddy"]);
+    expect(result[0].capabilities).toEqual([
+      "caddy",
+      "registry",
+      "backup",
+      "swarm",
+    ]);
   });
 
   it("handles invalid capabilities JSON", async () => {
-    mockQuery.mockResolvedValueOnce([makeServerRow({ capabilities: "invalid" })]);
+    mockQuery.mockResolvedValueOnce([
+      makeServerRow({ capabilities: "invalid" }),
+    ]);
 
     const result = await serverNodeRepository.findAll();
 
@@ -118,7 +130,9 @@ describe("update", () => {
   it("updates provided fields", async () => {
     mockQuery.mockResolvedValueOnce([makeServerRow({ name: "Updated" })]);
 
-    const result = await serverNodeRepository.update("server_abc", { name: "Updated" });
+    const result = await serverNodeRepository.update("server_abc", {
+      name: "Updated",
+    });
 
     expect(result).not.toBeNull();
     expect(result!.name).toBe("Updated");

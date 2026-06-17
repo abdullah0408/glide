@@ -27,10 +27,7 @@ app.get("/health", (_request, response) => {
   response.json({ success: true, data: { status: "ok" } });
 });
 
-function readSignedBody(
-  request: Request,
-  response: Response,
-): unknown | null {
+function readSignedBody(request: Request, response: Response): unknown | null {
   const workerId = request.header("X-Glide-Worker-Id");
   const timestamp = request.header("X-Glide-Timestamp");
   const nonce = request.header("X-Glide-Nonce");
@@ -135,8 +132,40 @@ const cleanupJob: RequestHandler = (request, response) => {
 
   response.status(202).json({ success: true });
 
-  void dockerDeploymentService.cleanupProjectResources(projectId).catch((error) => {
-    logger.error("cleanup failed", { projectId, error });
+  void dockerDeploymentService
+    .cleanupProjectResources(projectId)
+    .catch((error) => {
+      logger.error("cleanup failed", { projectId, error });
+    });
+};
+
+const pruneImages: RequestHandler = (request, response) => {
+  const body = readSignedBody(request, response);
+
+  if (!body || typeof body !== "object") {
+    return;
+  }
+
+  const { imageTags } = body as { imageTags?: unknown };
+
+  if (
+    !Array.isArray(imageTags) ||
+    imageTags.length === 0 ||
+    imageTags.some((tag) => typeof tag !== "string" || !tag.trim())
+  ) {
+    response
+      .status(400)
+      .json({ error: "imageTags must be a non-empty string array" });
+    return;
+  }
+
+  response.status(202).json({ success: true });
+
+  void dockerDeploymentService.removeImages(imageTags).catch((error) => {
+    logger.error("image prune failed", {
+      imageTagCount: imageTags.length,
+      error,
+    });
   });
 };
 
@@ -228,7 +257,9 @@ const applyCaddyDashboardDomain: RequestHandler = async (request, response) => {
     !Array.isArray(wildcardDomains) ||
     !wildcardDomains.every((entry) => typeof entry === "string")
   ) {
-    response.status(400).json({ error: "wildcardDomains must be a string array" });
+    response
+      .status(400)
+      .json({ error: "wildcardDomains must be a string array" });
     return;
   }
 
@@ -256,7 +287,9 @@ const applyCaddyDashboardDomain: RequestHandler = async (request, response) => {
       wildcardDomains,
       error,
     });
-    response.status(500).json({ error: "Failed to apply Caddy dashboard domain" });
+    response
+      .status(500)
+      .json({ error: "Failed to apply Caddy dashboard domain" });
   }
 };
 
@@ -301,6 +334,7 @@ const getPublicIp: RequestHandler = async (request, response) => {
 
 app.post("/jobs/run", parseRawJson, runJob);
 app.post("/jobs/cleanup", parseRawJson, cleanupJob);
+app.post("/images/prune", parseRawJson, pruneImages);
 app.post("/caddy/domain", parseRawJson, applyCaddyDomain);
 app.post("/caddy/reverse-proxy", parseRawJson, applyCaddyReverseProxy);
 app.post("/caddy/dashboard-domain", parseRawJson, applyCaddyDashboardDomain);

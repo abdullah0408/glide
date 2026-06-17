@@ -194,6 +194,10 @@ export const serverNodeService = {
     return nodes.map(toResponse);
   },
 
+  listRecords(): Promise<ServerNodeRecord[]> {
+    return serverNodeRepository.findAll();
+  },
+
   async getRecord(id: string): Promise<ServerNodeRecord | null> {
     return serverNodeRepository.findById(id);
   },
@@ -218,8 +222,7 @@ export const serverNodeService = {
     if (normalized.workerUrl !== undefined) {
       normalized.workerUrl = validateWorkerUrl(
         normalized.workerUrl,
-        normalized.allowInsecureWorkerHttp ??
-          existing.allowInsecureWorkerHttp,
+        normalized.allowInsecureWorkerHttp ?? existing.allowInsecureWorkerHttp,
       );
     }
 
@@ -360,7 +363,9 @@ export const serverNodeService = {
       return {
         ok: response.ok,
         status: String(response.status),
-        ...(response.ok ? {} : { error: await response.text().catch(() => "") }),
+        ...(response.ok
+          ? {}
+          : { error: await response.text().catch(() => "") }),
       };
     } catch (error) {
       return {

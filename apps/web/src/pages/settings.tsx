@@ -1,6 +1,7 @@
 import {
   CheckCircle,
   Clock,
+  Database,
   Desktop,
   DeviceMobile,
   Envelope,
@@ -39,6 +40,7 @@ type SettingsSection =
   | "password"
   | "sessions"
   | "servers"
+  | "backups"
   | "dashboard-domain"
   | "email";
 
@@ -68,6 +70,18 @@ type Session = {
   isCurrent: boolean;
 };
 
+type BackupProvider = "local" | "s3" | "r2" | "google_drive";
+
+type BackupTarget = {
+  id: string;
+  provider: BackupProvider;
+  name: string;
+  config: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 const settingsTabs: Array<{
   id: SettingsSection;
   icon: PhosphorIcon;
@@ -94,6 +108,12 @@ const settingsTabs: Array<{
     id: "dashboard-domain",
     icon: GlobeHemisphereWest,
     label: "Dashboard Domain",
+    requires: "admin",
+  },
+  {
+    id: "backups",
+    icon: Database,
+    label: "Backups",
     requires: "admin",
   },
   {
@@ -166,6 +186,7 @@ export function SettingsPage() {
           {activeSection === "password" ? <PasswordCard /> : null}
           {activeSection === "sessions" ? <SessionsCard /> : null}
           {activeSection === "servers" ? <ServersSettingsCard /> : null}
+          {activeSection === "backups" ? <BackupTargetsCard /> : null}
           {activeSection === "dashboard-domain" ? (
             <DashboardDomainCard />
           ) : null}
@@ -565,8 +586,8 @@ function PermissionsCard() {
           My Permissions
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Your account can view these permissions, but only authorized admins can
-          change them.
+          Your account can view these permissions, but only authorized admins
+          can change them.
         </p>
       </div>
 
@@ -1017,7 +1038,9 @@ function GithubSettingsCard() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="text-xs text-muted-foreground">
-            {repoCount === null ? "Repository count unavailable." : `${repoCount} repositories visible.`}
+            {repoCount === null
+              ? "Repository count unavailable."
+              : `${repoCount} repositories visible.`}
           </div>
           <div className="flex gap-2">
             <button
@@ -1191,7 +1214,11 @@ function ServersSettingsCard() {
   }
 
   async function deleteNode(node: ServerNode) {
-    if (!window.confirm(`Remove ${node.name}? Existing deployments keep their records.`)) {
+    if (
+      !window.confirm(
+        `Remove ${node.name}? Existing deployments keep their records.`,
+      )
+    ) {
       return;
     }
 
@@ -1212,9 +1239,7 @@ function ServersSettingsCard() {
     <section className="rounded-md border border-border bg-background p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-foreground">
-            Servers
-          </h2>
+          <h2 className="text-sm font-semibold text-foreground">Servers</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Register worker/deploy servers and set deployment defaults.
           </p>
@@ -1254,13 +1279,17 @@ function ServersSettingsCard() {
             label="Default build server"
             nodes={nodes.filter((node) => node.capabilities.includes("build"))}
             value={form.defaultBuildServerId ?? ""}
-            onChange={(value) => updateField("defaultBuildServerId", value || null)}
+            onChange={(value) =>
+              updateField("defaultBuildServerId", value || null)
+            }
           />
           <ServerSettingsSelect
             label="Default deploy server"
             nodes={nodes.filter((node) => node.capabilities.includes("deploy"))}
             value={form.defaultDeployServerId ?? ""}
-            onChange={(value) => updateField("defaultDeployServerId", value || null)}
+            onChange={(value) =>
+              updateField("defaultDeployServerId", value || null)
+            }
           />
           <Field
             label="Registry host"
@@ -1324,7 +1353,9 @@ function ServersSettingsCard() {
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-foreground">{node.name}</span>
+                  <span className="font-medium text-foreground">
+                    {node.name}
+                  </span>
                   <span
                     className={cn(
                       "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase",
@@ -1407,6 +1438,327 @@ function ServerSettingsSelect({
       </select>
     </label>
   );
+}
+
+type BackupTargetForm = {
+  id: string | null;
+  provider: BackupProvider;
+  name: string;
+  config: string;
+  enabled: boolean;
+};
+
+const emptyBackupTargetForm: BackupTargetForm = {
+  id: null,
+  provider: "local",
+  name: "",
+  config: "{}",
+  enabled: true,
+};
+
+function BackupTargetsCard() {
+  const [targets, setTargets] = useState<BackupTarget[]>([]);
+  const [form, setForm] = useState<BackupTargetForm>(emptyBackupTargetForm);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [busyTargetId, setBusyTargetId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const isEditing = Boolean(form.id);
+
+  async function loadTargets() {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      setTargets(await apiFetch<BackupTarget[]>("/backup-targets"));
+    } catch (err) {
+      setError(errorMessage(err, "Unable to load backup targets."));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadTargets();
+  }, []);
+
+  function resetForm() {
+    setForm(emptyBackupTargetForm);
+    setMessage(null);
+    setError(null);
+  }
+
+  function startEdit(target: BackupTarget) {
+    setForm({
+      id: target.id,
+      provider: target.provider,
+      name: target.name,
+      config: formatJsonConfig(target.config),
+      enabled: target.enabled,
+    });
+    setMessage(null);
+    setError(null);
+  }
+
+  function updateField<K extends keyof BackupTargetForm>(
+    field: K,
+    value: BackupTargetForm[K],
+  ) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function saveTarget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isSaving) {
+      return;
+    }
+
+    setIsSaving(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiFetch<BackupTarget>(
+        isEditing ? `/backup-targets/${form.id}` : "/backup-targets",
+        {
+          method: isEditing ? "PATCH" : "POST",
+          body: JSON.stringify({
+            provider: form.provider,
+            name: form.name.trim(),
+            config: form.config.trim() || "{}",
+            enabled: form.enabled,
+          }),
+        },
+      );
+
+      await loadTargets();
+      setForm(emptyBackupTargetForm);
+      setMessage(isEditing ? "Backup target updated." : "Backup target added.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to save backup target."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function disableTarget(target: BackupTarget) {
+    if (!window.confirm(`Disable backup target "${target.name}"?`)) {
+      return;
+    }
+
+    setBusyTargetId(target.id);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiFetch<BackupTarget>(`/backup-targets/${target.id}`, {
+        method: "DELETE",
+      });
+      await loadTargets();
+      if (form.id === target.id) {
+        setForm(emptyBackupTargetForm);
+      }
+      setMessage("Backup target disabled.");
+    } catch (err) {
+      setError(errorMessage(err, "Unable to disable backup target."));
+    } finally {
+      setBusyTargetId(null);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-5 rounded-md border border-border bg-background p-5">
+      <div>
+        <h2 className="text-sm font-semibold text-foreground">
+          Backup Targets
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Manage storage destinations used by resource backup policies.
+        </p>
+      </div>
+
+      {error ? (
+        <StatusMessage tone="error" message={error} />
+      ) : message ? (
+        <StatusMessage tone="success" message={message} />
+      ) : null}
+
+      <form
+        onSubmit={saveTarget}
+        className="flex flex-col gap-4 rounded-md border border-border bg-secondary/20 p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-xs font-semibold uppercase tracking-[0.15em] text-muted-foreground">
+            {isEditing ? "Edit target" : "Add target"}
+          </h3>
+          {isEditing ? (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              New target
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+            Provider
+          </span>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {(["local", "s3", "r2", "google_drive"] as const).map(
+              (provider) => (
+                <button
+                  key={provider}
+                  type="button"
+                  onClick={() => updateField("provider", provider)}
+                  disabled={isSaving}
+                  className={cn(
+                    "rounded-md border px-3 py-2 text-xs font-medium transition-colors",
+                    form.provider === provider
+                      ? "border-foreground bg-secondary text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:bg-secondary/60",
+                  )}
+                >
+                  {backupProviderLabel(provider)}
+                </button>
+              ),
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Field
+            label="Name"
+            value={form.name}
+            disabled={isSaving}
+            onChange={(value) => updateField("name", value)}
+          />
+          <label className="flex items-start gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs md:self-end">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              disabled={isSaving}
+              onChange={(event) => updateField("enabled", event.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="block text-foreground">Enabled</span>
+              <span className="block text-muted-foreground">
+                Policies can use this target.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+            Config JSON
+          </span>
+          <textarea
+            value={form.config}
+            disabled={isSaving}
+            rows={6}
+            onChange={(event) => updateField("config", event.target.value)}
+            className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          />
+        </label>
+
+        <div className="flex justify-end border-t border-border pt-4">
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="rounded-md bg-foreground px-4 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSaving ? "Saving..." : isEditing ? "Save target" : "Add target"}
+          </button>
+        </div>
+      </form>
+
+      <div className="overflow-hidden rounded-md border border-border">
+        {isLoading ? (
+          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            Loading backup targets...
+          </div>
+        ) : targets.length === 0 ? (
+          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            No backup targets.
+          </div>
+        ) : (
+          targets.map((target, index) => (
+            <div
+              key={target.id}
+              className={cn(
+                "grid grid-cols-1 gap-3 px-4 py-3 md:grid-cols-[1fr_auto]",
+                index > 0 ? "border-t border-border" : "",
+              )}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-foreground">
+                    {target.name}
+                  </span>
+                  <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+                    {backupProviderLabel(target.provider)}
+                  </span>
+                  <span
+                    className={cn(
+                      "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase",
+                      target.enabled
+                        ? "border-chart-2/30 text-chart-2"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {target.enabled ? "enabled" : "disabled"}
+                  </span>
+                </div>
+                <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                  Updated {formatRelativeTime(target.updatedAt)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => startEdit(target)}
+                  disabled={busyTargetId === target.id}
+                  className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void disableTarget(target)}
+                  disabled={busyTargetId === target.id || !target.enabled}
+                  className="rounded-md border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {busyTargetId === target.id ? "Disabling..." : "Disable"}
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function backupProviderLabel(provider: BackupProvider): string {
+  if (provider === "s3") return "S3";
+  if (provider === "r2") return "R2";
+  if (provider === "google_drive") return "Google Drive";
+  return "Local";
+}
+
+function formatJsonConfig(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value || "{}";
+  }
 }
 
 function DashboardDomainCard() {
@@ -1502,9 +1854,7 @@ function DashboardDomainCard() {
       setForm({
         dashboardDomain: settings.dashboardDomain ?? "",
         wildcardDomains:
-          settings.wildcardDomains.length > 0
-            ? settings.wildcardDomains
-            : [""],
+          settings.wildcardDomains.length > 0 ? settings.wildcardDomains : [""],
       });
       setChecks(settings.wildcardChecks);
       setMessage("Dashboard domain settings saved.");
@@ -1760,7 +2110,8 @@ function EmailSettingsCard() {
 
     async function load() {
       try {
-        const settings = await apiFetch<EmailSettingsResponse>("/settings/email");
+        const settings =
+          await apiFetch<EmailSettingsResponse>("/settings/email");
 
         if (cancelled) return;
 
@@ -1889,12 +2240,17 @@ function EmailSettingsCard() {
             checked={form.enabled}
             disabled={isLoading || isSaving}
             onChange={(event) =>
-              setForm((current) => ({ ...current, enabled: event.target.checked }))
+              setForm((current) => ({
+                ...current,
+                enabled: event.target.checked,
+              }))
             }
             className="mt-0.5"
           />
           <span>
-            <span className="block text-foreground">Send notification emails</span>
+            <span className="block text-foreground">
+              Send notification emails
+            </span>
             <span className="block text-muted-foreground">
               When off, every event is silently dropped.
             </span>
@@ -1932,9 +2288,7 @@ function EmailSettingsCard() {
               <button
                 key={provider}
                 type="button"
-                onClick={() =>
-                  setForm((current) => ({ ...current, provider }))
-                }
+                onClick={() => setForm((current) => ({ ...current, provider }))}
                 disabled={isLoading || isSaving}
                 className={cn(
                   "rounded-md border px-3 py-2 text-xs font-medium transition-colors",
@@ -2079,7 +2433,9 @@ function EmailSettingsCard() {
 
       <div className="flex flex-col gap-3 rounded-md border border-border bg-secondary/20 p-4">
         <div>
-          <h3 className="text-xs font-semibold text-foreground">Send a test email</h3>
+          <h3 className="text-xs font-semibold text-foreground">
+            Send a test email
+          </h3>
           <p className="mt-1 text-xs text-muted-foreground">
             Save your settings first, then send a one-off message to verify the
             connection.
@@ -2227,10 +2583,7 @@ function PasswordCard() {
           <button
             type="submit"
             disabled={
-              isSaving ||
-              !currentPassword ||
-              !newPassword ||
-              !confirmPassword
+              isSaving || !currentPassword || !newPassword || !confirmPassword
             }
             className="rounded-md border border-border bg-background px-4 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -2354,7 +2707,9 @@ function SessionsCard() {
               className={cn(
                 "flex flex-col gap-4 border-border p-4 md:flex-row md:items-center md:justify-between",
                 index > 0 ? "border-t" : "",
-                session.revokedAt ? "bg-secondary/30 opacity-70" : "bg-background",
+                session.revokedAt
+                  ? "bg-secondary/30 opacity-70"
+                  : "bg-background",
               )}
             >
               <div className="min-w-0 flex-1">
@@ -2398,7 +2753,9 @@ function SessionsCard() {
               <button
                 type="button"
                 onClick={() => revokeSession(session)}
-                disabled={Boolean(session.revokedAt) || revokingId === session.id}
+                disabled={
+                  Boolean(session.revokedAt) || revokingId === session.id
+                }
                 className={cn(
                   "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                   session.isCurrent
@@ -2418,7 +2775,8 @@ function SessionsCard() {
 }
 
 function DeviceIcon({ device }: { device: string | null }) {
-  const Icon = device === "Mobile" || device === "Tablet" ? DeviceMobile : Desktop;
+  const Icon =
+    device === "Mobile" || device === "Tablet" ? DeviceMobile : Desktop;
 
   return (
     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-muted-foreground">

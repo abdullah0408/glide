@@ -73,15 +73,15 @@ function runWithHeartbeatScript(): string {
     '  title="$1"',
     "  shift",
     '  echo "$title"',
-    "  \"$@\" &",
+    '  "$@" &',
     "  command_pid=$!",
-    "  while kill -0 \"$command_pid\" >/dev/null 2>&1; do",
+    '  while kill -0 "$command_pid" >/dev/null 2>&1; do',
     "    sleep 20",
-    "    if kill -0 \"$command_pid\" >/dev/null 2>&1; then",
+    '    if kill -0 "$command_pid" >/dev/null 2>&1; then',
     '      echo "Still running: $title"',
     "    fi",
     "  done",
-    "  wait \"$command_pid\"",
+    '  wait "$command_pid"',
     "}",
   ].join("\n");
 }
@@ -106,7 +106,7 @@ function installScript(): string[] {
     "else",
     '  run_with_heartbeat "Running npm install --no-audit --no-fund --foreground-scripts" npm install --no-audit --no-fund --foreground-scripts',
     "fi",
-    "echo \"Dependency installation finished\"",
+    'echo "Dependency installation finished"',
   ];
 }
 
@@ -126,7 +126,10 @@ function cloneScript(): string {
   ].join("\n");
 }
 
-function githubCloneUrlWithToken(repositoryUrl: string, token?: string): string {
+function githubCloneUrlWithToken(
+  repositoryUrl: string,
+  token?: string,
+): string {
   if (!token) {
     return repositoryUrl;
   }
@@ -245,7 +248,7 @@ function runtimeImageDockerfile(job: DockerJobManifest): string {
     `ENV ROOT_DIRECTORY=${JSON.stringify(job.rootDirectory)}`,
     `ENV PORT=${JSON.stringify(String(job.port))}`,
     `ENV START_COMMAND=${JSON.stringify(job.startCommand)}`,
-    "CMD [\"sh\", \"-lc\", \"APP_DIR=/workspace/app; if [ \\\"$ROOT_DIRECTORY\\\" != . ]; then APP_DIR=\\\"$APP_DIR/$ROOT_DIRECTORY\\\"; fi; cd \\\"$APP_DIR\\\"; exec sh -lc \\\"$START_COMMAND\\\"\"]",
+    'CMD ["sh", "-lc", "APP_DIR=/workspace/app; if [ \\"$ROOT_DIRECTORY\\" != . ]; then APP_DIR=\\"$APP_DIR/$ROOT_DIRECTORY\\"; fi; cd \\"$APP_DIR\\"; exec sh -lc \\"$START_COMMAND\\""]',
     "",
   ].join("\n");
 }
@@ -340,15 +343,22 @@ async function dockerLogin(
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
-      writeStreamLog(onLog, chunk, { command: "docker login", stream: "stdout" });
+      writeStreamLog(onLog, chunk, {
+        command: "docker login",
+        stream: "stdout",
+      });
     });
     child.stderr.on("data", (chunk: string) => {
-      writeStreamLog(onLog, chunk, { command: "docker login", stream: "stderr" });
+      writeStreamLog(onLog, chunk, {
+        command: "docker login",
+        stream: "stderr",
+      });
     });
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`docker login exited with code ${code ?? "unknown"}`));
+      else
+        reject(new Error(`docker login exited with code ${code ?? "unknown"}`));
     });
   });
 }
@@ -558,6 +568,26 @@ export const dockerDeploymentService = {
     }
   },
 
+  async removeImages(imageTags: string[]): Promise<void> {
+    const uniqueImageTags = [
+      ...new Set(imageTags.map((tag) => tag.trim()).filter(Boolean)),
+    ];
+
+    if (uniqueImageTags.length === 0) {
+      return;
+    }
+
+    await execFileAsync("docker", ["rmi", "-f", ...uniqueImageTags], {
+      maxBuffer,
+      timeout: 60000,
+    }).catch((error) => {
+      logger.warn("failed to remove retained docker images", {
+        imageTags: uniqueImageTags,
+        error,
+      });
+    });
+  },
+
   async cloneRepository(
     job: DockerJobManifest,
     onLog: LogWriter,
@@ -576,12 +606,7 @@ export const dockerDeploymentService = {
     }).catch(() => undefined);
     await execFileAsync(
       "docker",
-      [
-        "volume",
-        "create",
-        ...dockerLabels(job),
-        volumeName,
-      ],
+      ["volume", "create", ...dockerLabels(job), volumeName],
       { maxBuffer },
     );
 
@@ -702,7 +727,11 @@ export const dockerDeploymentService = {
       );
       await runStreamingCommand(
         "docker",
-        ["cp", `${exportName}:${workspaceMountPath}/.`, path.join(tempDir, "workspace")],
+        [
+          "cp",
+          `${exportName}:${workspaceMountPath}/.`,
+          path.join(tempDir, "workspace"),
+        ],
         onLog,
         { title: "docker cp built workspace into image context" },
       );
@@ -718,7 +747,9 @@ export const dockerDeploymentService = {
       await execFileAsync("docker", ["rm", "-f", exportName], {
         maxBuffer,
       }).catch(() => undefined);
-      await fs.rm(tempDir, { force: true, recursive: true }).catch(() => undefined);
+      await fs
+        .rm(tempDir, { force: true, recursive: true })
+        .catch(() => undefined);
     }
   },
 

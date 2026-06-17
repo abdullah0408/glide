@@ -25,8 +25,17 @@ function parseCapabilities(value: string | null | undefined) {
     const parsed = JSON.parse(value);
 
     if (Array.isArray(parsed)) {
-      return parsed.filter((entry): entry is "build" | "deploy" | "caddy" =>
-        ["build", "deploy", "caddy"].includes(String(entry)),
+      const allowed = new Set<ServerNodeCapability>([
+        "build",
+        "deploy",
+        "swarm",
+        "caddy",
+        "registry",
+        "backup",
+      ]);
+
+      return parsed.filter((entry): entry is ServerNodeCapability =>
+        allowed.has(String(entry) as ServerNodeCapability),
       );
     }
   } catch {
@@ -199,7 +208,8 @@ export const serverNodeRepository = {
 
     if (input.name !== undefined) add("name", input.name);
     if (input.workerUrl !== undefined) add('"workerUrl"', input.workerUrl);
-    if (input.routingHost !== undefined) add('"routingHost"', input.routingHost);
+    if (input.routingHost !== undefined)
+      add('"routingHost"', input.routingHost);
     if (input.capabilities !== undefined) {
       add("capabilities", JSON.stringify(input.capabilities));
     }

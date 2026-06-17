@@ -5,6 +5,7 @@ import type { ServerNodeRecord } from "../server-node/server-node.types.js";
 
 const runJobPath = "/jobs/run";
 const cleanupPath = "/jobs/cleanup";
+const pruneImagesPath = "/images/prune";
 const caddyDomainPath = "/caddy/domain";
 const caddyReverseProxyPath = "/caddy/reverse-proxy";
 const caddyDashboardDomainPath = "/caddy/dashboard-domain";
@@ -87,7 +88,10 @@ function isPrivateWorkerHost(hostname: string): boolean {
 }
 
 export const workerClient = {
-  async sendRunJobRequest(jobId: string, node: ServerNodeRecord): Promise<void> {
+  async sendRunJobRequest(
+    jobId: string,
+    node: ServerNodeRecord,
+  ): Promise<void> {
     await sendSignedWorkerRequest({
       node,
       path: runJobPath,
@@ -103,6 +107,17 @@ export const workerClient = {
       node,
       path: cleanupPath,
       body: { projectId },
+    });
+  },
+
+  async sendPruneImagesRequest(
+    imageTags: string[],
+    node: ServerNodeRecord,
+  ): Promise<void> {
+    await sendSignedWorkerRequest({
+      node,
+      path: pruneImagesPath,
+      body: { imageTags },
     });
   },
 
