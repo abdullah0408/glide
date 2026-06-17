@@ -1375,6 +1375,10 @@ function logsForTimelineStep(
   deployment: Deployment,
   step: DeploymentTimelineStepId,
 ): string {
+  if (!deployment.logs && deployment.logsPrunedAt) {
+    return "Logs were pruned by retention policy.";
+  }
+
   const lines = deployment.logs.split(/\r?\n/).filter((line) => line.trim());
 
   if (step === "terminal") {

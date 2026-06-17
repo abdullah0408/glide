@@ -219,6 +219,20 @@ function buildLogLines(deployments: DeploymentWithProject[]): LogLine[] {
       .map((line) => line.trimEnd())
       .filter((line) => line.trim());
 
+    if (chunks.length === 0 && deployment.logsPrunedAt) {
+      return [
+        {
+          id: `${deployment.id}-pruned`,
+          deploymentId: deployment.id,
+          projectId: deployment.projectId,
+          projectName: deployment.projectName,
+          level: "warn" as const,
+          message: "Logs were pruned by retention policy.",
+          updatedAt: deployment.logsPrunedAt,
+        },
+      ];
+    }
+
     return chunks.map((message, index) => ({
       id: `${deployment.id}-${index}`,
       deploymentId: deployment.id,

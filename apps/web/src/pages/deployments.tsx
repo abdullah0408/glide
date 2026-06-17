@@ -294,7 +294,10 @@ function DeploymentDetail({
         ref={logRef}
         className="max-h-[520px] min-h-80 overflow-auto bg-black p-4 font-mono text-[11px] leading-relaxed text-green-400"
       >
-        {displayLogs || "No logs yet."}
+        {displayLogs ||
+          (deployment.logsPrunedAt
+            ? "Logs were pruned by retention policy."
+            : "No logs yet.")}
       </pre>
     </aside>
   );
