@@ -1,9 +1,0 @@
-{
-  "extends": "../../packages/config/tsconfig/node.json",
-  "compilerOptions": {
-    "composite": true,
-    "rootDir": "src",
-    "outDir": "dist"
-  },
-  "include": ["src"]
-}
