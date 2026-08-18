@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+  - tests/e2e
+
+allowBuilds:
+  esbuild: true
+
+disallowWorkspaceCycles: true
+
+minimumReleaseAge: 10080
