@@ -51,7 +51,7 @@ apps/
 
 packages/
   contracts/           Cross-process schemas and inferred DTO types
-  database/            Prisma schema, migrations, client, and DB primitives
+  database/            Drizzle schema, migrations, client, and DB primitives
   config/              Typed environment configuration
   observability/       Logging, tracing, and metrics bootstrap
   testkit/             Shared test factories and infrastructure helpers
@@ -87,7 +87,7 @@ does not couple their internals.
 - The API and job processes share feature modules, but they can be deployed and
   scaled independently.
 - Only the control plane may access PostgreSQL.
-- The agent never imports Prisma, reads the control-plane database, or owns
+- The agent never imports Drizzle, reads the control-plane database, or owns
   product truth. It executes leased tasks and reports observations.
 - The web app and GitHub integration communicate through documented contracts.
 - An app may depend on a package. An app must never import another app's source.
@@ -102,7 +102,7 @@ observability   -> config and telemetry libraries only
 testkit         -> production packages as required by tests
 ```
 
-`contracts` must never expose Prisma-generated types. Wire contracts are Zod
+`contracts` must never expose database row types. Wire contracts are Zod
 schemas with types inferred from those schemas; do not maintain parallel manual
 interfaces.
 
@@ -112,7 +112,7 @@ interfaces.
 - pnpm workspaces; Turborepo may orchestrate and cache workspace tasks.
 - Strict TypeScript with no `any`.
 - Fastify for the control-plane HTTP server.
-- PostgreSQL and Prisma for persistence and committed migrations.
+- PostgreSQL and Drizzle for persistence and committed migrations.
 - Graphile Worker for durable PostgreSQL-backed jobs.
 - React, Vite, Tailwind CSS, and TanStack Query for the web app.
 - Zustand only for genuine client-side state, not server-cache duplication.
@@ -171,7 +171,7 @@ Keep a module flat until its size makes subdirectories clearer. Do not create
 - Services own use cases and transaction boundaries.
 - Repositories and queries are owned by their module. Do not create a generic base
   repository or one interface per table.
-- Prisma records must not escape into HTTP, agent, or event contracts.
+- Database row types must not escape into HTTP, agent, or event contracts.
 - Cross-module behavior goes through the owning module's public service or a
   documented event, never a deep import into its internals.
 - Use an intentional module entrypoint for cross-module imports. Within a module,
@@ -214,9 +214,9 @@ Workflow transitions must be explicit and validated. At minimum, design for:
 
 - The database is the source of truth for desired and observed control-plane
   state.
-- Every schema change is represented by a committed Prisma migration.
-- Production and CI apply migrations with `prisma migrate deploy`.
-- Never use `prisma db push` or application-startup schema patches outside an
+- Every schema change is represented by a committed Drizzle migration.
+- Production and CI apply migrations with `pnpm db:migrate:deploy`.
+- Never use `drizzle-kit push` or application-startup schema patches outside an
   explicitly disposable development database.
 - Never edit a migration after it has been merged or deployed; add a corrective
   migration.
@@ -230,7 +230,8 @@ Workflow transitions must be explicit and validated. At minimum, design for:
   same database transaction or use a transactional outbox; never dual-write and
   hope both operations succeed.
 - Use explicit SQL when leases, locks, or reconciliation queries need semantics
-  Prisma cannot express clearly. Keep that SQL local, parameterized, and tested.
+  Drizzle's query API cannot express clearly. Keep that SQL local, parameterized,
+  and tested.
 
 Every migration must be tested from an empty database. Risky migrations also need
 an upgrade test from the latest released schema with representative data.

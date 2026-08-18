@@ -1,0 +1,21 @@
+name: glide-development
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-glide}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glide}
+      POSTGRES_USER: ${POSTGRES_USER:-glide}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - glide-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  glide-postgres-data:
