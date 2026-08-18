@@ -5,6 +5,14 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
+		"dev": "tsx watch src/api.ts",
+		"start": "node dist/api.js",
+		"test:unit": "vitest run",
 		"typecheck": "tsc -p tsconfig.json --noEmit"
+	},
+	"dependencies": {
+		"@glide/contracts": "workspace:*",
+		"fastify": "5.11.3",
+		"zod": "4.4.3"
 	}
 }
